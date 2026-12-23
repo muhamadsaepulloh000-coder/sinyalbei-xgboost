@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SinyalBEI — Sistem Pendukung Keputusan Trading Saham BEI</title>
+  <meta name="description" content="Workbench pendukung keputusan trading saham Bursa Efek Indonesia berbasis XGBoost, Conformal Prediction, dan deteksi anomali volume.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='3' fill='%231B365D'/%3E%3Cpath d='M5 16 L10 12 L19 7 L19 13 L10 15.5 Z' fill='%23FFFFFF' fill-opacity='0.28'/%3E%3Cpolyline points='5,16 10,13.5 14,11 19,9.5' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-dasharray='2.5 2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <button type="button" class="brand" id="btn-brand-home" aria-label="SinyalBEI, kembali ke Meja Keputusan">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="3" fill="#1B365D"/>
+          <path d="M5 16 L10 12 L19 7 L19 13 L10 15.5 Z" fill="#FFFFFF" fill-opacity="0.22"/>
+          <polyline points="5,16 10,13.5 14,11 19,9.5" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.5 2"/>
+          <circle cx="19" cy="9.5" r="1.8" fill="#FFFFFF"/>
+        </svg>
+        <span>
+          <span class="brand-name">SinyalBEI</span>
+          <span class="brand-sub">Riset kuantitatif Bursa Efek Indonesia</span>
+        </span>
+      </button>
+
+      <nav class="primary-nav" aria-label="Navigasi utama">
+        <button type="button" class="nav-btn" data-view="desk" aria-current="page">Meja Keputusan</button>
+        <button type="button" class="nav-btn" data-view="screener">Screener Harian</button>
+        <button type="button" class="nav-btn" data-view="calibration">Kalibrasi CP</button>
+        <button type="button" class="nav-btn" data-view="anomaly">Filter Anomali</button>
+        <button type="button" class="nav-btn" data-view="backtest">Simulasi &amp; Backtest</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div class="alpha-group">
+        <label for="global-alpha">Tingkat α</label>
+        <select id="global-alpha" class="alpha-select" aria-label="Pilih tingkat signifikansi alpha Conformal Prediction">
+          <option value="0.05">0,05 (95%)</option>
+          <option value="0.10" selected>0,10 (90%)</option>
+          <option value="0.20">0,20 (80%)</option>
+        </select>
+      </div>
+      <span class="eod-stamp mono" id="eod-stamp">EOD 23 Des 2026</span>
+      <button type="button" class="btn btn-sm" id="btn-open-pipeline" aria-haspopup="dialog" aria-controls="pipeline-drawer">Pipeline &amp; Model</button>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <!-- VIEW 1: MEJA KEPUTUSAN -->
+    <section id="view-desk" class="view-panel" aria-label="Meja Keputusan">
+      <div class="desk-layout">
+        <aside class="watchlist-panel" aria-label="Daftar pantau emiten BEI">
+          <div class="rail-head">
+            <div class="rail-title-row">
+              <h2 class="rail-title">Daftar pantau LQ45/IDX80</h2>
+              <span class="rail-count mono" id="wl-count">12 emiten</span>
+            </div>
+            <label for="wl-search" class="sr-only">Cari kode saham atau sektor</label>
+            <input type="search" id="wl-search" class="search-input" placeholder="Cari ticker, nama, atau sektor" autocomplete="off">
+            <div class="chip-row" role="group" aria-label="Filter status gerbang risiko">
+              <button type="button" class="chip-btn" data-wl-filter="all" aria-pressed="true">Semua</button>
+              <button type="button" class="chip-btn" data-wl-filter="lolos" aria-pressed="false">Lolos</button>
+              <button type="button" class="chip-btn" data-wl-filter="waspada" aria-pressed="false">Waspada</button>
+              <button type="button" class="chip-btn" data-wl-filter="diblokir" aria-pressed="false">Diblokir</button>
+            </div>
+          </div>
+          <div id="watchlist-list" class="watchlist-items" role="listbox" aria-label="Pilih saham untuk dianalisis"></div>
+        </aside>
+
+        <div class="desk-main">
+          <!-- Ticker Summary + Verdict Ledger -->
+          <section class="panel" aria-label="Ringkasan keputusan emiten aktif">
+            <div class="ticker-header">
+              <div class="ticker-identity">
+                <h1>
+                  <span class="ticker-code" id="desk-ticker">BBCA</span>
+                  <span id="desk-company">Bank Central Asia Tbk.</span>
+                </h1>
+                <div class="ticker-attrs" id="desk-attrs"></div>
+              </div>
+              <div class="price-verdict">
+                <div class="spot-block">
+                  <div class="spot-price" id="desk-spot">Rp 9.875</div>
+                  <div class="spot-delta" id="desk-delta">+1,28% (+Rp 125)</div>
+                </div>
+                <div class="verdict-box">
+                  <span id="desk-decision-badge" class="badge badge-beli">Beli terkendali</span>
+                  <span class="muted" id="desk-gate-text" style="font-size:12px;">Filter risiko: Lolos filter</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rationale-strip">
+              <div id="desk-rationale"></div>
+            </div>
+
+            <div class="metric-strip" id="desk-metrics">
+              <div class="metric-cell">
+                <div class="metric-label" id="lbl-pred-horizon">Prediksi XGBoost (5H)</div>
+                <div class="metric-value" id="met-pred">—</div>
+                <div class="metric-detail" id="met-pred-price">—</div>
+              </div>
+              <div class="metric-cell">
+                <div class="metric-label" id="lbl-cp-range">Rentang Conformal (90%)</div>
+                <div class="metric-value" id="met-cp-pct">—</div>
+                <div class="metric-detail" id="met-cp-price">—</div>
+              </div>
+              <div class="metric-cell">
+                <div class="metric-label">Anomali volume (MA20)</div>
+                <div class="metric-value" id="met-anom-z">—</div>
+                <div class="metric-detail" id="met-anom-if">—</div>
+              </div>
+              <div class="metric-cell">
+                <div class="metric-label">Rasio imbal/risiko</div>
+                <div class="metric-value" id="met-rr">—</div>
+                <div class="metric-detail" id="met-size-cap">—</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Primary Candlestick + Conformal Fan + Volume Anomaly Chart -->
+          <section class="panel" aria-label="Grafik candlestick, pita Conformal Prediction, dan anomali volume">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Harga historis, proyeksi XGBoost, dan pita Conformal Prediction</h2>
+                <p class="panel-sub">Gunakan kursor atau tombol panah kiri/kanan pada grafik untuk memeriksa rincian OHLC dan skor anomali.</p>
+              </div>
+              <div class="toolbar-inline">
+                <div class="seg-group" role="group" aria-label="Horizon prediksi">
+                  <button type="button" class="seg-btn" data-horizon="1" aria-pressed="false">1H</button>
+                  <button type="button" class="seg-btn" data-horizon="3" aria-pressed="false">3H</button>
+                  <button type="button" class="seg-btn" data-horizon="5" aria-pressed="true">5H</button>
+                  <button type="button" class="seg-btn" data-horizon="10" aria-pressed="false">10H</button>
+                </div>
+                <button type="button" class="btn btn-sm" id="btn-candle-mode" aria-pressed="false">Candle berongga</button>
+                <div class="seg-group" role="group" aria-label="Zoom jendela grafik">
+                  <button type="button" class="seg-btn" id="btn-zoom-in" aria-label="Perbesar grafik">Zoom +</button>
+                  <button type="button" class="seg-btn" id="btn-zoom-out" aria-label="Perkecil grafik">Zoom −</button>
+                  <button type="button" class="seg-btn" id="btn-zoom-reset" aria-label="Reset rentang grafik">Reset</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-readout" id="chart-readout" aria-live="polite">
+              Sorot grafik atau tekan panah kiri/kanan untuk menampilkan nilai OHLC, volume lot, dan Z-score.
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="main-price-canvas" class="canvas-price" tabindex="0" aria-label="Grafik candlestick harga saham, garis proyeksi XGBoost putus-putus, pita interval Conformal Prediction berarsir, dan diagram volume anomali di bawahnya. Data numerik tersedia di tabel proyeksi di bawah."></canvas>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-swatch swatch-bull"></span>Candle naik</span>
+              <span class="legend-item"><span class="legend-swatch swatch-bear"></span>Candle turun / blokir anomali</span>
+              <span class="legend-item"><span class="legend-swatch swatch-warn"></span>Volume waspada</span>
+              <span class="legend-item"><span class="legend-swatch swatch-line-navy"></span>Prediksi median XGBoost</span>
+              <span class="legend-item"><span class="legend-swatch swatch-band"></span>Pita Conformal Prediction</span>
+              <span class="legend-item"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><polygon points="5,1 9,9 1,9" fill="#A62626"/></svg>Penanda lonjakan anomali</span>
+            </div>
+          </section>
+
+          <!-- Split: SHAP Attribution + BEI Position Sizing Calculator -->
+          <div class="split-grid">
+            <section class="panel" aria-label="Atribusi fitur SHAP">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Atribusi fitur utama (SHAP)</h2>
+                  <p class="panel-sub">Kontribusi masing-masing fitur terhadap prediksi return 5 hari (% poin).</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div id="shap-container" class="shap-list"></div>
+              </div>
+            </section>
+
+            <section class="panel" aria-label="Kalkulator ukuran posisi BEI">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Kalkulator ukuran posisi BEI</h2>
+                  <p class="panel-sub">Fraksi tick otomatis, 1 lot = 100 lembar, biaya beli 0,15% dan jual 0,25%.</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                <form id="calc-form" class="calc-form" novalidate>
+                  <div class="field">
+                    <label for="calc-capital">Modal portofolio (Rp)</label>
+                    <input type="number" id="calc-capital" value="100000000" min="1000000" step="1000000">
+                  </div>
+                  <div class="field">
+                    <label for="calc-risk">Batas risiko per transaksi (%)</label>
+                    <input type="number" id="calc-risk" value="1.5" min="0.2" max="10" step="0.1">
+                  </div>
+                  <div class="field">
+                    <label for="calc-entry">Harga masuk (Rp)</label>
+                    <input type="number" id="calc-entry" min="50" step="25">
+                    <span class="field-hint" id="calc-tick-hint">Fraksi tick BEI: Rp 25</span>
+                  </div>
+                  <div class="field">
+                    <label for="calc-stop">Stop loss (Rp)</label>
+                    <input type="number" id="calc-stop" min="50" step="25">
+                  </div>
+                  <div class="calc-actions">
+                    <span class="muted" style="font-size:12px;">Default memakai batas bawah CP / kuantil risiko q̂⁻.</span>
+                    <button type="button" class="btn btn-sm" id="btn-use-cp-stop">Pakai stop risiko CP</button>
+                  </div>
+                </form>
+                <div id="calc-result"></div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Accessible Numeric Table Fallback & Signal History -->
+          <div class="split-grid">
+            <section class="panel" aria-label="Tabel proyeksi numerik multi-horizon">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Tabel proyeksi multi-horizon (fallback numerik)</h2>
+                  <p class="panel-sub" id="forecast-table-sub">Interval Conformal Prediction tingkat kepercayaan 90%.</p>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Horizon</th>
+                      <th class="num">Prediksi</th>
+                      <th class="num">Batas bawah CP</th>
+                      <th class="num">Batas atas CP</th>
+                      <th class="num">Lebar</th>
+                    </tr>
+                  </thead>
+                  <tbody id="forecast-table-body"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel" aria-label="Riwayat sinyal 8 hari terakhir">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Riwayat sinyal 8 hari bursa terakhir</h2>
+                  <p class="panel-sub">Audit keputusan, Z-score volume, dan realisasi cakupan interval CP.</p>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Tanggal</th>
+                      <th class="num">Tutup</th>
+                      <th class="num">Pred. 5H</th>
+                      <th class="num">Z-vol</th>
+                      <th>Keputusan</th>
+                      <th>Cakupan</th>
+                    </tr>
+                  </thead>
+                  <tbody id="history-table-body"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: SCREENER HARIAN -->
+    <section id="view-screener" class="view-panel" hidden aria-label="Screener Harian">
+      <div class="page-header">
+        <div>
+          <h1>Screener harian emiten BEI</h1>
+          <p>Peringkat seluruh emiten berdasarkan prediksi XGBoost, lebar interval Conformal Prediction, dan status gerbang anomali volume. Klik satu baris untuk membuka Meja Keputusan.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-export-csv">Ekspor CSV</button>
+      </div>
+
+      <section class="panel">
+        <div class="filter-bar">
+          <div class="field">
+            <label for="scr-search">Cari emiten</label>
+            <input type="search" id="scr-search" placeholder="Kode atau nama perusahaan">
+          </div>
+          <div class="field">
+            <label for="scr-sector">Sektor</label>
+            <select id="scr-sector">
+              <option value="all">Semua sektor</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="scr-decision">Keputusan</label>
+            <select id="scr-decision">
+              <option value="all">Semua keputusan</option>
+              <option value="beli_terkendali">Beli terkendali / terbatas</option>
+              <option value="tahan">Tahan</option>
+              <option value="tunggu_anomali">Tunggu (anomali)</option>
+              <option value="hindari">Hindari</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="scr-max-width">Maks. lebar CP (%)</label>
+            <input type="number" id="scr-max-width" value="20" min="2" max="40" step="1">
+          </div>
+          <button type="button" class="btn" id="btn-scr-reset">Reset filter</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-btn" data-sort="ticker">Emiten</button></th>
+                <th>Sektor</th>
+                <th class="num"><button type="button" class="sort-btn" data-sort="spot">Harga</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-sort="pred">Prediksi 5H</button></th>
+                <th>Rentang CP vs harga saat ini</th>
+                <th class="num"><button type="button" class="sort-btn" data-sort="width">Lebar CP</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-sort="zScore">Z-vol</button></th>
+                <th class="num"><button type="button" class="sort-btn" data-sort="rr">Imbal/Risiko</button></th>
+                <th>Keputusan</th>
+              </tr>
+            </thead>
+            <tbody id="screener-body"></tbody>
+          </table>
+        </div>
+        <div id="screener-empty" class="empty-state" hidden>
+          Tidak ada emiten yang cocok dengan filter aktif. Longgarkan batas lebar CP atau ubah pilihan sektor.
+        </div>
+      </section>
+    </section>
+
+    <!-- VIEW 3: KALIBRASI CONFORMAL -->
+    <section id="view-calibration" class="view-panel" hidden aria-label="Kalibrasi Conformal Prediction">
+      <div class="page-header">
+        <div>
+          <h1>Diagnostik kalibrasi Conformal Prediction</h1>
+          <p>Validasi jaminan cakupan marginal empiris terhadap target (1 − α), sebaran nonconformity score, serta perbandingan kinerja XGBoost + CQR terhadap model baseline.</p>
+        </div>
+        <div class="badge badge-lolos" id="cal-drift-badge">Cakupan 60 hari stabil: 90,4%</div>
+      </div>
+
+      <div class="stack-gap">
+        <div class="split-grid">
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Kurva kalibrasi: cakupan empiris vs target</h2>
+                <p class="panel-sub">Garis diagonal putus-putus menandakan kalibrasi ideal. CQR menjaga cakupan lebih dekat ke target pada ekor volatilitas.</p>
+              </div>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="cal-curve-canvas" class="canvas-md" aria-label="Grafik kurva kalibrasi cakupan empiris Split CP dan CQR terhadap target cakupan teoretis"></canvas>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-swatch swatch-line-solid-navy"></span>CQR adaptif</span>
+              <span class="legend-item"><span class="legend-swatch swatch-line-dash-warn"></span>Split CP standar</span>
+              <span class="legend-item"><span class="legend-swatch swatch-line-dot-slate"></span>Ideal (y = x)</span>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Distribusi nonconformity score (horizon 5H)</h2>
+                <p class="panel-sub" id="hist-sub">Garis vertikal merah menunjukkan kuantil potong q̂(α) aktif yang menentukan lebar pita prediksi.</p>
+              </div>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="cal-hist-canvas" class="canvas-md" aria-label="Histogram skor nonconformity residual model dengan garis potong kuantil q hat"></canvas>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><span class="legend-swatch" style="background:rgba(27,54,93,0.66);"></span>Di dalam interval cakupan</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:rgba(166,38,38,0.58);"></span>Ekor residu (&gt; q̂)</span>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Perbandingan performa model (periode uji out-of-sample 2026)</h2>
+              <p class="panel-sub">Menguji dampak penambahan Conformal Prediction dan filter anomali volume terhadap risiko portofolio.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Model / Konfigurasi</th>
+                  <th class="num">RMSE (%)</th>
+                  <th class="num">MAE (%)</th>
+                  <th class="num">Akurasi arah</th>
+                  <th class="num">PICP 90%</th>
+                  <th class="num">MPIW 90%</th>
+                  <th class="num">Sharpe</th>
+                  <th class="num">Max drawdown</th>
+                </tr>
+              </thead>
+              <tbody id="model-comp-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Cakupan empiris per horizon prediksi (target 90%)</h2>
+              <p class="panel-sub">Semakin panjang horizon, lebar interval rata-rata meningkat secara wajar untuk mempertahankan cakupan mendekati 90%.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Horizon</th>
+                  <th class="num">Split CP (%)</th>
+                  <th class="num">CQR adaptif (%)</th>
+                  <th class="num">Lebar rata-rata CQR (%)</th>
+                </tr>
+              </thead>
+              <tbody id="horizon-cal-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- VIEW 4: FILTER ANOMALI VOLUME -->
+    <section id="view-anomaly" class="view-panel" hidden aria-label="Filter Anomali Volume">
+      <div class="page-header">
+        <div>
+          <h1>Monitor dan simulasi filter anomali volume</h1>
+          <p>Uji sensitivitas ambang batas Z-score volume dan Isolation Forest. Sinyal beli yang melewati ambang akan otomatis diturunkan ke Waspada atau Diblokir.</p>
+        </div>
+        <button type="button" class="btn" id="btn-anom-reset">Kembalikan default</button>
+      </div>
+
+      <div class="stack-gap">
+        <section class="panel">
+          <div class="filter-bar" style="align-items:center; justify-content:space-between;">
+            <div style="display:flex; flex-wrap:wrap; gap:18px; align-items:center;">
+              <div class="slider-control">
+                <label for="slider-z-block"><span>Ambang blokir Z-score volume</span><span class="mono" id="val-z-block">2,5σ</span></label>
+                <input type="range" id="slider-z-block" min="1.5" max="4.0" step="0.1" value="2.5">
+              </div>
+              <div class="slider-control">
+                <label for="slider-if-block"><span>Ambang blokir Isolation Forest</span><span class="mono" id="val-if-block">0,65</span></label>
+                <input type="range" id="slider-if-block" min="0.40" max="0.90" step="0.05" value="0.65">
+              </div>
+            </div>
+            <div id="anom-impact-summary" class="mono" style="font-size:13px;"></div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="anom-scatter-canvas" class="canvas-md" aria-label="Diagram sebar Z-score volume terhadap besar return harian dengan garis ambang blokir anomali"></canvas>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="#1B365D"/></svg>Emiten normal (terbaru)</span>
+            <span class="legend-item"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><polygon points="5,1 9,5 5,9 1,5" fill="#965A06"/></svg>Waspada</span>
+            <span class="legend-item"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><polygon points="5,1 9,9 1,9" fill="#A62626"/></svg>Diblokir anomali</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Log deteksi anomali volume (terbaru dan kejadian historis menonjol)</h2>
+              <p class="panel-sub">Perubahan slider di atas langsung memperbarui status filter pada seluruh tabel dan Meja Keputusan.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Emiten</th>
+                  <th class="num">Rasio MA20</th>
+                  <th class="num">Z-vol</th>
+                  <th class="num">Skor IF</th>
+                  <th class="num">Return 1H</th>
+                  <th>Klasifikasi</th>
+                  <th>Status filter</th>
+                  <th>Penjelasan</th>
+                </tr>
+              </thead>
+              <tbody id="anomaly-log-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- VIEW 5: SIMULASI & BACKTEST -->
+    <section id="view-backtest" class="view-panel" hidden aria-label="Simulasi dan Backtest">
+      <div class="page-header">
+        <div>
+          <h1>Walk-forward backtest (2024–2026)</h1>
+          <p>Evaluasi bergulir di luar sampel untuk mengukur dampak Conformal Prediction sizing dan filter anomali volume dibanding XGBoost tanpa filter dan IHSG.</p>
+        </div>
+        <div class="toolbar-inline">
+          <div class="seg-group" role="group" aria-label="Pilih periode backtest">
+            <button type="button" class="seg-btn" data-bt-period="all" aria-pressed="true">Semua</button>
+            <button type="button" class="seg-btn" data-bt-period="2024" aria-pressed="false">2024</button>
+            <button type="button" class="seg-btn" data-bt-period="2025" aria-pressed="false">2025</button>
+            <button type="button" class="seg-btn" data-bt-period="2026" aria-pressed="false">2026</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-bt-fees" aria-pressed="true">Biaya BEI aktif (0,15%/0,25%)</button>
+        </div>
+      </div>
+
+      <div class="stack-gap">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Kurva ekuitas kumulatif (indeks awal = 100)</h2>
+              <p class="panel-sub">Klik nama strategi untuk menyembunyikan atau menampilkan garis pembanding.</p>
+            </div>
+            <div class="toolbar-inline" id="bt-series-toggles">
+              <button type="button" class="legend-toggle" data-series="full" aria-pressed="true">
+                <span class="legend-swatch swatch-line-solid-navy"></span>XGBoost + CP + Filter
+              </button>
+              <button type="button" class="legend-toggle" data-series="cp" aria-pressed="true">
+                <span class="legend-swatch swatch-line-solid-bull"></span>XGBoost + CP
+              </button>
+              <button type="button" class="legend-toggle" data-series="raw" aria-pressed="true">
+                <span class="legend-swatch swatch-line-dash-warn"></span>XGBoost murni
+              </button>
+              <button type="button" class="legend-toggle" data-series="ihsg" aria-pressed="true">
+                <span class="legend-swatch swatch-line-dot-slate"></span>IHSG benchmark
+              </button>
+            </div>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="bt-equity-canvas" class="canvas-md" aria-label="Kurva ekuitas kumulatif perbandingan empat strategi pada periode walk-forward"></canvas>
+          </div>
+          <div class="panel-head" style="border-top:1px solid var(--border); padding-top:10px; padding-bottom:6px;">
+            <h3 class="panel-title" style="font-size:13px;">Underwater drawdown (%)</h3>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="bt-dd-canvas" class="canvas-sm" aria-label="Grafik drawdown kumulatif empat strategi"></canvas>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Ringkasan metrik periode terpilih</h2>
+              <p class="panel-sub">Dihitung ulang secara dinamis saat periode atau opsi biaya transaksi diubah.</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Strategi</th>
+                  <th class="num">Total return</th>
+                  <th class="num">Indeks akhir</th>
+                  <th class="num">Max drawdown</th>
+                  <th class="num">Sharpe (estimasi)</th>
+                </tr>
+              </thead>
+              <tbody id="bt-metrics-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Jurnal transaksi sampel (XGBoost + CP + Filter Anomali)</h2>
+              <p class="panel-sub">Menampilkan alasan keluar termasuk sinyal yang dibatalkan otomatis akibat anomali volume.</p>
+            </div>
+            <div class="seg-group" role="group" aria-label="Filter alasan keluar transaksi">
+              <button type="button" class="seg-btn" data-trade-filter="all" aria-pressed="true">Semua</button>
+              <button type="button" class="seg-btn" data-trade-filter="Target tercapai" aria-pressed="false">Target</button>
+              <button type="button" class="seg-btn" data-trade-filter="Stop loss CP" aria-pressed="false">Stop loss CP</button>
+              <button type="button" class="seg-btn" data-trade-filter="Batal anomali" aria-pressed="false">Batal anomali</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Masuk</th>
+                  <th>Keluar</th>
+                  <th>Emiten</th>
+                  <th class="num">Lot</th>
+                  <th class="num">Harga masuk</th>
+                  <th class="num">Harga keluar</th>
+                  <th class="num">Return bersih</th>
+                  <th class="num">P/L bersih (Rp)</th>
+                  <th>Alasan keluar</th>
+                </tr>
+              </thead>
+              <tbody id="bt-trades-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <footer class="context-note">
+      <span>Catatan riset: data OHLCV, prediksi, kuantil conformal, SHAP, dan backtest pada prototipe ini bersifat sintetis deterministik untuk validasi alur kerja sistem pendukung keputusan.</span>
+      <span>Bukan saran investasi resmi. Selalu verifikasi dengan keterbukaan informasi resmi Bursa Efek Indonesia.</span>
+    </footer>
+  </main>
+
+  <!-- Slide-over Drawer: Pipeline & Model Governance -->
+  <div class="drawer-backdrop" id="pipeline-drawer" hidden>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title" id="drawer-title">Pipeline inferensi dan registri model</h2>
+          <p class="panel-sub">Audit jendela latih/kalibrasi untuk mencegah kebocoran data masa depan.</p>
+        </div>
+        <button type="button" class="btn btn-sm" id="btn-close-pipeline" aria-label="Tutup panel pipeline">Tutup</button>
+      </div>
+      <div class="drawer-body">
+        <dl class="kv-grid" id="model-meta-grid"></dl>
+
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h3 class="panel-title" style="font-size:13px;">Tahapan inferensi harian EOD</h3>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-run-pipeline">Jalankan inferensi harian</button>
+          </div>
+          <ul class="pipeline-steps" id="pipeline-steps-list"></ul>
+        </div>
+
+        <div>
+          <h3 class="panel-title" style="font-size:13px; margin-bottom:8px;">Hyperparameter XGBoost &amp; Isolation Forest</h3>
+          <div class="table-scroll" style="border:1px solid var(--border); border-radius:4px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th class="num">Nilai aktif</th>
+                </tr>
+              </thead>
+              <tbody id="hyperparam-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="panel-title" style="font-size:13px; margin-bottom:8px;">Riwayat eksekusi terakhir</h3>
+          <div class="table-scroll" style="border:1px solid var(--border); border-radius:4px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID Run</th>
+                  <th>Jenis</th>
+                  <th>Waktu</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="pipeline-runs-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
