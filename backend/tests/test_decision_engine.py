@@ -55,6 +55,30 @@ def test_conflicting_horizons_default_to_hold():
     result = evaluate_decision(context)
 
     assert result.decision == "hold"
+    assert result.gate == "lolos"
+
+
+def test_holding_with_wide_conformal_interval_remains_warning():
+    context = DecisionContext(
+        ticker_status="aktif",
+        stale_minutes=10,
+        anomaly_zscore=0.5,
+        anomaly_iforest=0.4,
+        predicted_returns=[0.2],
+        cp_lower_pct=-8.0,
+        cp_upper_pct=8.0,
+        cp_width_pct=16.0,
+        atr_pct=1.2,
+        liquidity_ok=True,
+        drift_active=False,
+        active_event=False,
+        horizon_days=5,
+    )
+
+    result = evaluate_decision(context)
+
+    assert result.decision == "hold"
+    assert result.gate == "waspada"
 
 
 def test_historical_adwin_count_does_not_activate_drift_gate():

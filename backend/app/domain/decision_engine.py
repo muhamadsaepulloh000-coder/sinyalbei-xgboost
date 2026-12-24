@@ -17,6 +17,10 @@ class DecisionContext:
     drift_active: bool
     active_event: bool
     horizon_days: int
+    z_warn_threshold: float = 1.5
+    iforest_warn_threshold: float = 0.5
+    z_block_threshold: float = 2.0
+    iforest_block_threshold: float = 0.65
 
 
 @dataclass
@@ -40,6 +44,10 @@ def decision_context_from_signal(
     liquidity_ok: bool = True,
     drift_active: bool = False,
     active_event: bool = False,
+    z_warn_threshold: float = 1.5,
+    iforest_warn_threshold: float = 0.5,
+    z_block_threshold: float = 2.0,
+    iforest_block_threshold: float = 0.65,
 ) -> DecisionContext:
     return DecisionContext(
         ticker_status=signal["trading_status"],
@@ -55,15 +63,24 @@ def decision_context_from_signal(
         drift_active=drift_active,
         active_event=active_event,
         horizon_days=int(signal["horizon_days"]),
+        z_warn_threshold=z_warn_threshold,
+        iforest_warn_threshold=iforest_warn_threshold,
+        z_block_threshold=z_block_threshold,
+        iforest_block_threshold=iforest_block_threshold,
     )
 
 
 def evaluate_decision(context: DecisionContext) -> DecisionResult:
+    risk_warning = (
+        abs(context.anomaly_zscore) >= context.z_warn_threshold
+        or context.anomaly_iforest >= context.iforest_warn_threshold
+        or context.cp_width_pct > 14.0
+    )
     if (
         context.ticker_status != "aktif"
         or context.stale_minutes > 60
-        or abs(context.anomaly_zscore) >= 2.0
-        or context.anomaly_iforest >= 0.65
+        or abs(context.anomaly_zscore) >= context.z_block_threshold
+        or context.anomaly_iforest >= context.iforest_block_threshold
         or context.drift_active
         or context.active_event
         or not context.liquidity_ok
@@ -73,7 +90,10 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
             reasons.append("status emiten")
         if context.stale_minutes > 60:
             reasons.append("data stale")
-        if abs(context.anomaly_zscore) >= 2.0 or context.anomaly_iforest >= 0.65:
+        if (
+            abs(context.anomaly_zscore) >= context.z_block_threshold
+            or context.anomaly_iforest >= context.iforest_block_threshold
+        ):
             reasons.append("anomali")
         if context.drift_active:
             reasons.append("drift")
@@ -96,7 +116,18 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
 
     returns = context.predicted_returns
     if not returns:
-        return DecisionResult("hold", "waspada", 20, 0.0, None, None, None, "Sinyal prediksi tidak tersedia.", "close berikutnya", "HOLD: prediksi kosong.")
+        return DecisionResult(
+            "hold",
+            "waspada" if risk_warning else "lolos",
+            20,
+            0.0,
+            None,
+            None,
+            None,
+            "Sinyal prediksi tidak tersedia.",
+            "close berikutnya",
+            "HOLD: prediksi kosong.",
+        )
 
     mean_return = sum(returns) / len(returns)
     positive = sum(value >= 1.2 for value in returns)
@@ -106,9 +137,9 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
         take_profit = max(stop * 1.5, mean_return)
         return DecisionResult(
             decision="buy",
-            gate="lolos",
+            gate="waspada" if risk_warning else "lolos",
             score=min(100, max(50, int(50 + mean_return * 8))),
-            size_multiplier=1.0,
+            size_multiplier=0.5 if risk_warning else 1.0,
             entry_zone=(context.cp_lower_pct, context.cp_upper_pct),
             stop_loss_pct=-stop,
             take_profit_pct=take_profit,
@@ -119,7 +150,7 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
     if negative == len(returns) and context.cp_upper_pct <= 1.0:
         return DecisionResult(
             decision="sell",
-            gate="lolos",
+            gate="waspada" if risk_warning else "lolos",
             score=min(100, max(50, int(50 + abs(mean_return) * 8))),
             size_multiplier=0.5,
             entry_zone=None,
@@ -131,7 +162,7 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
         )
     return DecisionResult(
         decision="hold",
-        gate="waspada",
+        gate="waspada" if risk_warning else "lolos",
         score=max(20, int(40 - context.cp_width_pct)),
         size_multiplier=0.5,
         entry_zone=None,

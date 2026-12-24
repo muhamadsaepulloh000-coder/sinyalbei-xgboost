@@ -253,7 +253,15 @@ def list_signals(
             else:
                 dyn_dec, dyn_lbl = "hold", "HOLD"
 
-        decision = evaluate_decision(decision_context_from_signal(item))
+        decision = evaluate_decision(
+            decision_context_from_signal(
+                item,
+                z_warn_threshold=z_warn,
+                iforest_warn_threshold=if_warn,
+                z_block_threshold=z_thr,
+                iforest_block_threshold=if_thr,
+            )
+        )
         dyn_gate = decision.gate
         dyn_dec = decision.decision
         dyn_lbl = {
