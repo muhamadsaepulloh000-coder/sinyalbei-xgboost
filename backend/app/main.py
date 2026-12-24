@@ -32,6 +32,7 @@ from .idx_rules import compute_position_size, get_tick_size
 from .idx_universe import IHSG_SYMBOL
 from .models import run_walk_forward_pipeline
 from .core.security import audit_action, enforce_trigger_rate_limit, require_internal_token
+from .jobs.status_store import claim_job, create_job, get_job, update_job
 
 allowed_origins = [
     origin.strip()
@@ -408,6 +409,14 @@ def pipeline_status():
         return dict(_task_state)
 
 
+@app.get("/api/jobs/{job_id}")
+def pipeline_job(job_id: str):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    return job
+
+
 @app.post("/api/pipeline/sync")
 def trigger_sync(
     req: SyncRequest,
@@ -419,10 +428,16 @@ def trigger_sync(
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
+    idempotency_key = f"sync:{req.scope}:{req.years}:{req.try_public_idx}"
+    job = create_job("sync", req.model_dump(), idempotency_key)
+    if job["status"] not in ("queued",):
+        return {"started": False, "job_id": job["job_id"], "status": job["status"]}
 
     def _worker():
         try:
+            claim_job(job["job_id"])
             _set_task(True, "sync", "Menyiapkan katalog emiten BEI...", 0, 1)
+            update_job(job["job_id"], status="running", progress=0, total=1)
             ensure_universe_seeded(try_public_idx=req.try_public_idx)
             with get_conn() as conn:
                 if req.scope == "banks":
@@ -434,14 +449,19 @@ def trigger_sync(
             res = sync_ohlcv_universe(
                 tickers=tks,
                 years=req.years,
-                progress_cb=lambda m, p, tot: _set_task(True, "sync", m, p, tot),
+                progress_cb=lambda m, p, tot: (
+                    _set_task(True, "sync", m, p, tot),
+                    update_job(job["job_id"], status="running", progress=p, total=tot),
+                ),
             )
             _set_task(False, "sync", f"Sinkronisasi selesai: {res['ok_count']}/{res['total_requested']} emiten.", res["total_requested"], res["total_requested"], result=res)
+            update_job(job["job_id"], status="completed", progress=res["total_requested"], total=res["total_requested"], result=res)
         except Exception as exc:
             _set_task(False, "sync", f"Gagal sinkronisasi: {exc}", error=str(exc))
+            update_job(job["job_id"], status="failed", error=str(exc))
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"started": True, "kind": "sync"}
+    return {"started": True, "kind": "sync", "job_id": job["job_id"]}
 
 
 @app.post("/api/pipeline/train")
@@ -455,10 +475,19 @@ def trigger_train(
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
+    idempotency_key = (
+        f"train:{req.horizon}:{req.alpha}:{req.cp_method}:{req.z_block}:"
+        f"{req.if_block}:{req.train_window}:{req.cp_window}:{req.max_tickers}"
+    )
+    job = create_job("train", req.model_dump(), idempotency_key)
+    if job["status"] not in ("queued",):
+        return {"started": False, "job_id": job["job_id"], "status": job["status"]}
 
     def _worker():
         try:
+            claim_job(job["job_id"])
             _set_task(True, "train", "Memulai pelatihan walk-forward XGBoost...", 0, 1)
+            update_job(job["job_id"], status="running", progress=0, total=1)
             res = run_walk_forward_pipeline(
                 horizon=req.horizon,
                 alpha=req.alpha,
@@ -468,14 +497,19 @@ def trigger_train(
                 train_window=req.train_window,
                 cp_window=req.cp_window,
                 max_tickers=req.max_tickers,
-                progress_cb=lambda m, p, tot: _set_task(True, "train", m, p, tot),
+                progress_cb=lambda m, p, tot: (
+                    _set_task(True, "train", m, p, tot),
+                    update_job(job["job_id"], status="running", progress=p, total=tot),
+                ),
             )
             _set_task(False, "train", f"Training selesai: {res['tickers_trained']} emiten, {res['total_oos_preds']} prediksi OOS.", res["tickers_trained"], res["tickers_trained"], result=res)
+            update_job(job["job_id"], status="completed", progress=res["tickers_trained"], total=res["tickers_trained"], result=res)
         except Exception as exc:
             _set_task(False, "train", f"Gagal training: {exc}", error=str(exc))
+            update_job(job["job_id"], status="failed", error=str(exc))
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"started": True, "kind": "train"}
+    return {"started": True, "kind": "train", "job_id": job["job_id"]}
 
 
 # Serve built React frontend at root if dist/ exists

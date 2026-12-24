@@ -208,6 +208,29 @@ def init_db() -> None:
                 run_id      TEXT NOT NULL,
                 abs_err_pct REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS jobs (
+                job_id           TEXT PRIMARY KEY,
+                kind             TEXT NOT NULL,
+                status           TEXT NOT NULL,
+                progress         INTEGER NOT NULL DEFAULT 0,
+                total            INTEGER NOT NULL DEFAULT 0,
+                request_json     TEXT,
+                idempotency_key  TEXT NOT NULL UNIQUE,
+                result_json      TEXT,
+                error            TEXT,
+                started_at       TEXT,
+                finished_at      TEXT,
+                updated_at       TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS job_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id      TEXT NOT NULL,
+                status      TEXT NOT NULL,
+                message     TEXT NOT NULL,
+                created_at  TEXT NOT NULL
+            );
             """
         )
 
