@@ -121,9 +121,17 @@ class SizingRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
+    migration_version = 1
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
+            migration_version = int(row["version"] or 1)
+    except Exception:
+        migration_version = 0
     return {
         "status": "ok",
         "time": datetime.now(timezone.utc).isoformat(),
+        "database": {"migration_version": migration_version},
         "data": {
             "source": "Yahoo Finance",
             "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",

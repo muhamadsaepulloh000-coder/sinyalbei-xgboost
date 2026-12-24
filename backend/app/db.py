@@ -2,7 +2,10 @@
 
 import json
 import sqlite3
+import shutil
+from datetime import datetime, timezone
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterable, List, Dict, Optional
 
 from .config import DB_PATH
@@ -33,6 +36,12 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version      INTEGER PRIMARY KEY,
+                applied_at   TEXT NOT NULL,
+                description  TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS issuers (
                 ticker          TEXT PRIMARY KEY,
                 yahoo_symbol    TEXT NOT NULL,
@@ -264,6 +273,23 @@ def init_db() -> None:
             );
             """
         )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO schema_migrations (version, applied_at, description)
+            VALUES (1, ?, 'Initial SinyalBEI schema')
+            """,
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+
+
+def backup_db(source: Path, destination_dir: Path) -> Path:
+    source = Path(source)
+    destination_dir = Path(destination_dir)
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    destination = destination_dir / f"{source.stem}-{timestamp}.db"
+    shutil.copy2(source, destination)
+    return destination
 
 
 def upsert_issuers(items: Iterable[Dict]) -> None:
