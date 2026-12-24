@@ -23,11 +23,18 @@ def test_backup_db_creates_valid_sqlite_copy(tmp_path):
         assert copied.execute("SELECT name FROM sqlite_master WHERE name='example'").fetchone()[0] == "example"
 
 
-def test_init_db_records_migration_version():
+def test_init_db_records_portfolio_migration_and_table(monkeypatch, tmp_path):
+    import app.db as db
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "portfolio.db")
     init_db()
     from app.db import get_conn
 
     with get_conn() as conn:
-        row = conn.execute("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
+        table = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='portfolio_entries'"
+        ).fetchone()
 
-    assert row is not None
+    assert row["version"] == 2
+    assert table is not None

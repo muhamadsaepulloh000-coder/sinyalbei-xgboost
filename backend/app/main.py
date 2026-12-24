@@ -7,14 +7,14 @@ from __future__ import annotations
 import json
 import threading
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Dict, Optional, List
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
 from .config import (
     DEFAULT_ALPHA,
@@ -37,6 +37,8 @@ from .ml.predictor import predict_from_artifact
 from .ml.registry import ModelRegistry
 from .config import MODEL_DIR
 from .domain.decision_engine import decision_context_from_signal, evaluate_decision
+from . import portfolio
+from .portfolio import UnknownTickerError
 
 allowed_origins = [
     origin.strip()
@@ -86,6 +88,44 @@ def _set_task(running: bool, kind: Optional[str], message: str, progress: int = 
             "last_error": error,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
+
+
+class PortfolioEntryRequest(BaseModel):
+    ticker: str
+    shares: Optional[StrictInt] = Field(default=None, gt=0)
+    lots: Optional[StrictInt] = Field(default=None, gt=0)
+    entry_price: float = Field(gt=0, allow_inf_nan=False)
+    transaction_date: date
+
+    @field_validator("ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Ticker is required.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_quantity_unit(self):
+        if (self.shares is None) == (self.lots is None):
+            raise ValueError("Provide exactly one of shares or lots.")
+        return self
+
+    def normalized_shares(self) -> int:
+        if self.shares is not None:
+            return self.shares
+        if self.lots is None:
+            raise ValueError("Provide exactly one of shares or lots.")
+        return self.lots * 100
+
+
+def _portfolio_values(req: PortfolioEntryRequest) -> Dict:
+    return {
+        "ticker": req.ticker,
+        "shares": req.normalized_shares(),
+        "entry_price": req.entry_price,
+        "transaction_date": req.transaction_date.isoformat(),
+    }
 
 
 @app.on_event("startup")
@@ -360,7 +400,65 @@ def get_stock_detail(ticker: str, bars: int = Query(default=120, ge=30, le=600))
 
 @app.get("/api/stocks/{ticker}/quote")
 def refresh_quote(ticker: str):
-    return fetch_latest_quote(ticker.upper())
+    quote = fetch_latest_quote(ticker.upper())
+    quote.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
+    quote.setdefault("freshness_status", "delayed_or_eod")
+    quote.setdefault(
+        "license_note",
+        "Yahoo Finance quotes are delayed/EOD; public display and redistribution rights are not verified.",
+    )
+    return quote
+
+
+@app.get("/api/portfolio")
+def get_portfolio():
+    entries = portfolio.list_entries()
+    grouped: Dict[str, Dict] = {}
+    for entry in entries:
+        position = grouped.setdefault(
+            entry["ticker"],
+            {"ticker": entry["ticker"], "shares": 0, "cost_basis": 0.0, "entries_count": 0},
+        )
+        position["shares"] += entry["shares"]
+        position["cost_basis"] += entry["shares"] * entry["entry_price"]
+        position["entries_count"] += 1
+
+    positions = []
+    for position in grouped.values():
+        position["average_entry_price"] = position["cost_basis"] / position["shares"]
+        positions.append(position)
+    positions.sort(key=lambda position: position["ticker"])
+    return {"entries": entries, "positions": positions}
+
+
+@app.post("/api/portfolio/entries", status_code=201)
+def create_portfolio_entry(req: PortfolioEntryRequest):
+    try:
+        return portfolio.create_entry(**_portfolio_values(req))
+    except UnknownTickerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.put("/api/portfolio/entries/{entry_id}")
+def update_portfolio_entry(entry_id: int, req: PortfolioEntryRequest):
+    try:
+        entry = portfolio.update_entry(entry_id, **_portfolio_values(req))
+    except UnknownTickerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Portfolio entry not found.")
+    return entry
+
+
+@app.delete("/api/portfolio/entries/{entry_id}")
+def delete_portfolio_entry(entry_id: int):
+    if not portfolio.delete_entry(entry_id):
+        raise HTTPException(status_code=404, detail="Portfolio entry not found.")
+    return {"deleted": True}
 
 
 @app.post("/api/position-size")

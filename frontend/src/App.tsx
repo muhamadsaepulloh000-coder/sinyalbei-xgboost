@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, fmtFullDate, fmtIdr, fmtNum, fmtPrice, fmtShortDate, fmtSigned } from "./api";
 import { Badge } from "./components/Badge";
+import { Portfolio } from "./components/Portfolio";
 import {
   AnomalyScatterChart,
   CalibrationCurveChart,
@@ -18,7 +19,7 @@ import type {
   StockDetailResponse,
 } from "./types";
 
-type ViewId = "desk" | "screener" | "calibration" | "anomaly" | "ablation";
+type ViewId = "desk" | "screener" | "calibration" | "anomaly" | "ablation" | "portfolio";
 
 export default function App() {
   const [view, setView] = useState<ViewId>("desk");
@@ -174,6 +175,7 @@ export default function App() {
       else if (e.key === "3") setView("calibration");
       else if (e.key === "4") setView("anomaly");
       else if (e.key === "5") setView("ablation");
+      else if (e.key === "6") setView("portfolio");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -310,6 +312,7 @@ export default function App() {
             <button type="button" className="nav-btn" aria-current={view === "calibration" ? "page" : undefined} onClick={() => setView("calibration")}>Kalibrasi CP &amp; ADWIN</button>
             <button type="button" className="nav-btn" aria-current={view === "anomaly" ? "page" : undefined} onClick={() => setView("anomaly")}>Filter Anomali</button>
             <button type="button" className="nav-btn" aria-current={view === "ablation" ? "page" : undefined} onClick={() => setView("ablation")}>Ablation &amp; Backtest</button>
+            <button type="button" className="nav-btn" aria-current={view === "portfolio" ? "page" : undefined} onClick={() => setView("portfolio")}>Portofolio</button>
           </nav>
         </div>
 
@@ -1056,6 +1059,8 @@ export default function App() {
             )}
           </div>
         )}
+
+        {view === "portfolio" && <Portfolio />}
 
         <footer className="context-note">
           <span>{meta?.disclaimer ?? "SinyalBEI — Riset akademis pendukung keputusan saham BEI, bukan saran investasi otomatis."}</span>

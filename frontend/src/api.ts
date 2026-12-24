@@ -4,7 +4,11 @@ import type {
   CalibrationResponse,
   MetaResponse,
   PipelineTask,
+  PortfolioEntry,
+  PortfolioEntryPayload,
+  PortfolioResponse,
   PositionSizeResult,
+  QuoteRefreshResponse,
   SignalsResponse,
   StockDetailResponse,
 } from "./types";
@@ -40,9 +44,22 @@ export const api = {
   getStock: (ticker: string, bars = 120) =>
     reqJson<StockDetailResponse>(`/api/stocks/${encodeURIComponent(ticker)}?bars=${bars}`),
   refreshQuote: (ticker: string) =>
-    reqJson<{ ok: boolean; price?: number; change_pct?: number; date?: string; source?: string; error?: string }>(
-      `/api/stocks/${encodeURIComponent(ticker)}/quote`
-    ),
+    reqJson<QuoteRefreshResponse>(`/api/stocks/${encodeURIComponent(ticker)}/quote`),
+  getPortfolio: () => reqJson<PortfolioResponse>("/api/portfolio"),
+  createPortfolioEntry: (payload: PortfolioEntryPayload) =>
+    reqJson<PortfolioEntry>("/api/portfolio/entries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  updatePortfolioEntry: (entryId: number, payload: PortfolioEntryPayload) =>
+    reqJson<PortfolioEntry>(`/api/portfolio/entries/${entryId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deletePortfolioEntry: (entryId: number) =>
+    reqJson<{ deleted: boolean }>(`/api/portfolio/entries/${entryId}`, { method: "DELETE" }),
   calcSize: (payload: {
     capital_idr: number;
     max_risk_pct: number;
