@@ -242,6 +242,26 @@ def init_db() -> None:
                 created_at      TEXT NOT NULL,
                 PRIMARY KEY (ticker, run_id)
             );
+
+            CREATE TABLE IF NOT EXISTS market_events (
+                ticker       TEXT NOT NULL,
+                event_type   TEXT NOT NULL,
+                event_date   TEXT NOT NULL,
+                source       TEXT NOT NULL,
+                fetched_at   TEXT NOT NULL,
+                license_note TEXT NOT NULL,
+                PRIMARY KEY (ticker, event_type, event_date)
+            );
+
+            CREATE TABLE IF NOT EXISTS news_items (
+                ticker       TEXT NOT NULL,
+                headline     TEXT NOT NULL,
+                url          TEXT NOT NULL,
+                published_at TEXT NOT NULL,
+                fetched_at   TEXT NOT NULL,
+                source       TEXT NOT NULL,
+                license_note TEXT NOT NULL
+            );
             """
         )
 
