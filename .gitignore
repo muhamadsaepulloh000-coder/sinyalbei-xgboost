@@ -16,10 +16,8 @@ __pycache__/
 node_modules/
 frontend/dist/
 
-# Local database, model artifacts, and logs
-backend/data/*.db
+# Local SQLite sidecars and logs
 backend/data/*.db-*
-backend/models/
 *.log
 
 # Local editor and operating-system files
