@@ -105,7 +105,15 @@ class SizingRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "time": datetime.now(timezone.utc).isoformat()}
+    return {
+        "status": "ok",
+        "time": datetime.now(timezone.utc).isoformat(),
+        "data": {
+            "source": "Yahoo Finance",
+            "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
+            "disclosure": "Data freshness and source limits must be shown with each decision.",
+        },
+    }
 
 
 @app.get("/api/meta")
@@ -149,6 +157,11 @@ def get_meta():
         "ihsg": ihsg_info,
         "latest_run": latest_run,
         "task": task,
+        "data": {
+            "source": "Yahoo Finance",
+            "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
+            "freshness": "Validate latest trade_date before using a signal.",
+        },
         "disclaimer": (
             "Sistem bersifat riset akademis dan pendukung keputusan (decision-support), bukan penasihat investasi "
             "dan tidak mengeksekusi order otomatis. Data bersumber dari Yahoo Finance (.JK, delay ~15 menit / EOD harian)."
