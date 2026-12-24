@@ -5,7 +5,11 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.domain.decision_engine import DecisionContext, evaluate_decision
+from app.domain.decision_engine import (
+    DecisionContext,
+    decision_context_from_signal,
+    evaluate_decision,
+)
 
 
 def test_stale_or_anomalous_data_forces_no_trade():
@@ -51,3 +55,24 @@ def test_conflicting_horizons_default_to_hold():
     result = evaluate_decision(context)
 
     assert result.decision == "hold"
+
+
+def test_historical_adwin_count_does_not_activate_drift_gate():
+    signal = {
+        "trading_status": "aktif",
+        "vol_zscore_20": -0.57,
+        "iforest_score": 0.34,
+        "pred_return_pct": 1.0,
+        "cp_lower_pct": -3.0,
+        "cp_upper_pct": 3.0,
+        "cp_width_pct": 6.0,
+        "horizon_days": 5,
+        "adwin_drifts": 38,
+    }
+
+    context = decision_context_from_signal(signal)
+    result = evaluate_decision(context)
+
+    assert context.drift_active is False
+    assert result.gate != "diblokir"
+    assert "drift" not in result.rationale.lower()

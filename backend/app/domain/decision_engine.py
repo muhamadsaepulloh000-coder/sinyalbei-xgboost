@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List
+from typing import Dict, List
 
 
 @dataclass
@@ -31,6 +31,31 @@ class DecisionResult:
     invalidation: str
     valid_until: str
     rationale: str
+
+
+def decision_context_from_signal(
+    signal: Dict,
+    *,
+    stale_minutes: int = 0,
+    liquidity_ok: bool = True,
+    drift_active: bool = False,
+    active_event: bool = False,
+) -> DecisionContext:
+    return DecisionContext(
+        ticker_status=signal["trading_status"],
+        stale_minutes=stale_minutes,
+        anomaly_zscore=float(signal["vol_zscore_20"]),
+        anomaly_iforest=float(signal["iforest_score"]),
+        predicted_returns=[float(signal["pred_return_pct"])],
+        cp_lower_pct=float(signal["cp_lower_pct"]),
+        cp_upper_pct=float(signal["cp_upper_pct"]),
+        cp_width_pct=float(signal["cp_width_pct"]),
+        atr_pct=max(0.5, float(signal["cp_width_pct"]) / 4.0),
+        liquidity_ok=liquidity_ok,
+        drift_active=drift_active,
+        active_event=active_event,
+        horizon_days=int(signal["horizon_days"]),
+    )
 
 
 def evaluate_decision(context: DecisionContext) -> DecisionResult:

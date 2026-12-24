@@ -36,7 +36,7 @@ from .jobs.status_store import claim_job, create_job, get_job, update_job
 from .ml.predictor import predict_from_artifact
 from .ml.registry import ModelRegistry
 from .config import MODEL_DIR
-from .domain.decision_engine import DecisionContext, evaluate_decision
+from .domain.decision_engine import decision_context_from_signal, evaluate_decision
 
 allowed_origins = [
     origin.strip()
@@ -253,23 +253,7 @@ def list_signals(
             else:
                 dyn_dec, dyn_lbl = "hold", "HOLD"
 
-        decision = evaluate_decision(
-            DecisionContext(
-                ticker_status=item["trading_status"],
-                stale_minutes=0,
-                anomaly_zscore=az,
-                anomaly_iforest=ifs,
-                predicted_returns=[item["pred_return_pct"]],
-                cp_lower_pct=item["cp_lower_pct"],
-                cp_upper_pct=item["cp_upper_pct"],
-                cp_width_pct=item["cp_width_pct"],
-                atr_pct=max(0.5, item["cp_width_pct"] / 4.0),
-                liquidity_ok=True,
-                drift_active=int(item["adwin_drifts"]) > 0,
-                active_event=False,
-                horizon_days=int(item["horizon_days"]),
-            )
-        )
+        decision = evaluate_decision(decision_context_from_signal(item))
         dyn_gate = decision.gate
         dyn_dec = decision.decision
         dyn_lbl = {
