@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import json
 import threading
+import os
 from datetime import datetime, timezone
 from typing import Dict, Optional, List
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +31,16 @@ from .db import get_conn, get_latest_completed_run, get_ohlcv_df_rows, init_db
 from .idx_rules import compute_position_size, get_tick_size
 from .idx_universe import IHSG_SYMBOL
 from .models import run_walk_forward_pipeline
+from .core.security import audit_action, enforce_trigger_rate_limit, require_internal_token
+
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+    ).split(",")
+    if origin.strip()
+]
 
 app = FastAPI(
     title="SinyalBEI API",
@@ -39,7 +50,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -398,7 +409,13 @@ def pipeline_status():
 
 
 @app.post("/api/pipeline/sync")
-def trigger_sync(req: SyncRequest):
+def trigger_sync(
+    req: SyncRequest,
+    request: Request,
+    _token: str = Depends(require_internal_token),
+):
+    enforce_trigger_rate_limit(request)
+    audit_action("pipeline.sync", "internal-api", req.scope, "started")
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
@@ -428,7 +445,13 @@ def trigger_sync(req: SyncRequest):
 
 
 @app.post("/api/pipeline/train")
-def trigger_train(req: TrainRequest):
+def trigger_train(
+    req: TrainRequest,
+    request: Request,
+    _token: str = Depends(require_internal_token),
+):
+    enforce_trigger_rate_limit(request)
+    audit_action("pipeline.train", "internal-api", str(req.horizon), "started")
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
