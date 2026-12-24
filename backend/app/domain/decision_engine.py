@@ -1,0 +1,118 @@
+from dataclasses import dataclass
+from typing import List
+
+
+@dataclass
+class DecisionContext:
+    ticker_status: str
+    stale_minutes: int
+    anomaly_zscore: float
+    anomaly_iforest: float
+    predicted_returns: List[float]
+    cp_lower_pct: float
+    cp_upper_pct: float
+    cp_width_pct: float
+    atr_pct: float
+    liquidity_ok: bool
+    drift_active: bool
+    active_event: bool
+    horizon_days: int
+
+
+@dataclass
+class DecisionResult:
+    decision: str
+    gate: str
+    score: int
+    size_multiplier: float
+    entry_zone: tuple[float, float] | None
+    stop_loss_pct: float | None
+    take_profit_pct: float | None
+    invalidation: str
+    valid_until: str
+    rationale: str
+
+
+def evaluate_decision(context: DecisionContext) -> DecisionResult:
+    if (
+        context.ticker_status != "aktif"
+        or context.stale_minutes > 60
+        or abs(context.anomaly_zscore) >= 2.0
+        or context.anomaly_iforest >= 0.65
+        or context.drift_active
+        or context.active_event
+        or not context.liquidity_ok
+    ):
+        reasons = []
+        if context.ticker_status != "aktif":
+            reasons.append("status emiten")
+        if context.stale_minutes > 60:
+            reasons.append("data stale")
+        if abs(context.anomaly_zscore) >= 2.0 or context.anomaly_iforest >= 0.65:
+            reasons.append("anomali")
+        if context.drift_active:
+            reasons.append("drift")
+        if context.active_event:
+            reasons.append("event berisiko")
+        if not context.liquidity_ok:
+            reasons.append("likuiditas")
+        return DecisionResult(
+            decision="no_trade",
+            gate="diblokir",
+            score=0,
+            size_multiplier=0.0,
+            entry_zone=None,
+            stop_loss_pct=None,
+            take_profit_pct=None,
+            invalidation="Gerbang risiko aktif.",
+            valid_until="close berikutnya",
+            rationale="NO-TRADE: " + ", ".join(reasons),
+        )
+
+    returns = context.predicted_returns
+    if not returns:
+        return DecisionResult("hold", "waspada", 20, 0.0, None, None, None, "Sinyal prediksi tidak tersedia.", "close berikutnya", "HOLD: prediksi kosong.")
+
+    mean_return = sum(returns) / len(returns)
+    positive = sum(value >= 1.2 for value in returns)
+    negative = sum(value <= -1.2 for value in returns)
+    if positive == len(returns) and context.cp_lower_pct >= -1.5 and context.cp_width_pct <= 14.0:
+        stop = max(0.5, context.atr_pct * 1.5)
+        take_profit = max(stop * 1.5, mean_return)
+        return DecisionResult(
+            decision="buy",
+            gate="lolos",
+            score=min(100, max(50, int(50 + mean_return * 8))),
+            size_multiplier=1.0,
+            entry_zone=(context.cp_lower_pct, context.cp_upper_pct),
+            stop_loss_pct=-stop,
+            take_profit_pct=take_profit,
+            invalidation="Batal jika harga keluar dari entry zone atau drift/anomali aktif.",
+            valid_until="close berikutnya",
+            rationale="BUY: semua horizon positif dan inter-val CP lolos risiko.",
+        )
+    if negative == len(returns) and context.cp_upper_pct <= 1.0:
+        return DecisionResult(
+            decision="sell",
+            gate="lolos",
+            score=min(100, max(50, int(50 + abs(mean_return) * 8))),
+            size_multiplier=0.5,
+            entry_zone=None,
+            stop_loss_pct=None,
+            take_profit_pct=None,
+            invalidation="Batal jika prediksi berubah atau data menjadi stale.",
+            valid_until="close berikutnya",
+            rationale="SELL/Hindari: semua horizon negatif.",
+        )
+    return DecisionResult(
+        decision="hold",
+        gate="waspada",
+        score=max(20, int(40 - context.cp_width_pct)),
+        size_multiplier=0.5,
+        entry_zone=None,
+        stop_loss_pct=-max(0.5, context.atr_pct * 1.5),
+        take_profit_pct=max(1.0, context.atr_pct * 2.0),
+        invalidation="Batal jika horizon kembali konsisten.",
+        valid_until="close berikutnya",
+        rationale="HOLD: horizon prediksi tidak konsisten.",
+    )

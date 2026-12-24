@@ -36,6 +36,7 @@ from .jobs.status_store import claim_job, create_job, get_job, update_job
 from .ml.predictor import predict_from_artifact
 from .ml.registry import ModelRegistry
 from .config import MODEL_DIR
+from .domain.decision_engine import DecisionContext, evaluate_decision
 
 allowed_origins = [
     origin.strip()
@@ -244,9 +245,39 @@ def list_signals(
             else:
                 dyn_dec, dyn_lbl = "hold", "HOLD"
 
+        decision = evaluate_decision(
+            DecisionContext(
+                ticker_status=item["trading_status"],
+                stale_minutes=0,
+                anomaly_zscore=az,
+                anomaly_iforest=ifs,
+                predicted_returns=[item["pred_return_pct"]],
+                cp_lower_pct=item["cp_lower_pct"],
+                cp_upper_pct=item["cp_upper_pct"],
+                cp_width_pct=item["cp_width_pct"],
+                atr_pct=max(0.5, item["cp_width_pct"] / 4.0),
+                liquidity_ok=True,
+                drift_active=int(item["adwin_drifts"]) > 0,
+                active_event=False,
+                horizon_days=int(item["horizon_days"]),
+            )
+        )
+        dyn_gate = decision.gate
+        dyn_dec = decision.decision
+        dyn_lbl = {
+            "buy": "BUY terkendali",
+            "sell": "SELL / Hindari",
+            "hold": "HOLD",
+            "no_trade": "NO TRADE (gerbang risiko)",
+        }[dyn_dec]
+
         item["gate_status"] = dyn_gate
         item["decision"] = dyn_dec
         item["decision_label"] = dyn_lbl
+        item["decision_score"] = decision.score
+        item["invalidation"] = decision.invalidation
+        item["valid_until"] = decision.valid_until
+        item["rationale"] = decision.rationale
         counts[dyn_gate] += 1
 
         if group == "bank" and not item["is_bank"]:
