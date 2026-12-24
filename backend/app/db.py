@@ -231,6 +231,17 @@ def init_db() -> None:
                 message     TEXT NOT NULL,
                 created_at  TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS model_artifacts (
+                ticker          TEXT NOT NULL,
+                run_id          TEXT NOT NULL,
+                horizon         INTEGER NOT NULL,
+                artifact_path   TEXT NOT NULL,
+                artifact_sha256 TEXT NOT NULL,
+                metadata_json   TEXT NOT NULL,
+                created_at      TEXT NOT NULL,
+                PRIMARY KEY (ticker, run_id)
+            );
             """
         )
 

@@ -33,6 +33,9 @@ from .idx_universe import IHSG_SYMBOL
 from .models import run_walk_forward_pipeline
 from .core.security import audit_action, enforce_trigger_rate_limit, require_internal_token
 from .jobs.status_store import claim_job, create_job, get_job, update_job
+from .ml.predictor import predict_from_artifact
+from .ml.registry import ModelRegistry
+from .config import MODEL_DIR
 
 allowed_origins = [
     origin.strip()
@@ -510,6 +513,24 @@ def trigger_train(
 
     threading.Thread(target=_worker, daemon=True).start()
     return {"started": True, "kind": "train", "job_id": job["job_id"]}
+
+
+@app.get("/api/models/{ticker}/infer")
+def model_artifact_status(ticker: str, run_id: str, horizon: int = 5):
+    try:
+        return ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/models/{ticker}/infer")
+def model_infer(ticker: str, run_id: str, horizon: int, features: List[List[float]]):
+    try:
+        record = ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
+        result = predict_from_artifact(record["artifact_path"], features)
+        return {"ticker": ticker.upper(), "run_id": run_id, "horizon": horizon, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # Serve built React frontend at root if dist/ exists
