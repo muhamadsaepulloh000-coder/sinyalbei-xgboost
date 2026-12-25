@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timezone
+import os
+from datetime import date, datetime, timezone
 from typing import Dict, Optional, List
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
 from .config import (
     DEFAULT_ALPHA,
@@ -30,6 +31,23 @@ from .db import get_conn, get_latest_completed_run, get_ohlcv_df_rows, init_db
 from .idx_rules import compute_position_size, get_tick_size
 from .idx_universe import IHSG_SYMBOL
 from .models import run_walk_forward_pipeline
+from .core.security import audit_action, enforce_trigger_rate_limit, require_internal_token
+from .jobs.status_store import claim_job, create_job, get_job, update_job
+from .ml.predictor import predict_from_artifact
+from .ml.registry import ModelRegistry
+from .config import MODEL_DIR
+from .domain.decision_engine import decision_context_from_signal, evaluate_decision
+from . import portfolio
+from .portfolio import UnknownTickerError
+
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+    ).split(",")
+    if origin.strip()
+]
 
 app = FastAPI(
     title="SinyalBEI API",
@@ -39,7 +57,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -70,6 +88,44 @@ def _set_task(running: bool, kind: Optional[str], message: str, progress: int = 
             "last_error": error,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
+
+
+class PortfolioEntryRequest(BaseModel):
+    ticker: str
+    shares: Optional[StrictInt] = Field(default=None, gt=0)
+    lots: Optional[StrictInt] = Field(default=None, gt=0)
+    entry_price: float = Field(gt=0, allow_inf_nan=False)
+    transaction_date: date
+
+    @field_validator("ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Ticker is required.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_quantity_unit(self):
+        if (self.shares is None) == (self.lots is None):
+            raise ValueError("Provide exactly one of shares or lots.")
+        return self
+
+    def normalized_shares(self) -> int:
+        if self.shares is not None:
+            return self.shares
+        if self.lots is None:
+            raise ValueError("Provide exactly one of shares or lots.")
+        return self.lots * 100
+
+
+def _portfolio_values(req: PortfolioEntryRequest) -> Dict:
+    return {
+        "ticker": req.ticker,
+        "shares": req.normalized_shares(),
+        "entry_price": req.entry_price,
+        "transaction_date": req.transaction_date.isoformat(),
+    }
 
 
 @app.on_event("startup")
@@ -105,7 +161,23 @@ class SizingRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "time": datetime.now(timezone.utc).isoformat()}
+    migration_version = 1
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
+            migration_version = int(row["version"] or 1)
+    except Exception:
+        migration_version = 0
+    return {
+        "status": "ok",
+        "time": datetime.now(timezone.utc).isoformat(),
+        "database": {"migration_version": migration_version},
+        "data": {
+            "source": "Yahoo Finance",
+            "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
+            "disclosure": "Data freshness and source limits must be shown with each decision.",
+        },
+    }
 
 
 @app.get("/api/meta")
@@ -149,6 +221,11 @@ def get_meta():
         "ihsg": ihsg_info,
         "latest_run": latest_run,
         "task": task,
+        "data": {
+            "source": "Yahoo Finance",
+            "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
+            "freshness": "Validate latest trade_date before using a signal.",
+        },
         "disclaimer": (
             "Sistem bersifat riset akademis dan pendukung keputusan (decision-support), bukan penasihat investasi "
             "dan tidak mengeksekusi order otomatis. Data bersumber dari Yahoo Finance (.JK, delay ~15 menit / EOD harian)."
@@ -216,9 +293,31 @@ def list_signals(
             else:
                 dyn_dec, dyn_lbl = "hold", "HOLD"
 
+        decision = evaluate_decision(
+            decision_context_from_signal(
+                item,
+                z_warn_threshold=z_warn,
+                iforest_warn_threshold=if_warn,
+                z_block_threshold=z_thr,
+                iforest_block_threshold=if_thr,
+            )
+        )
+        dyn_gate = decision.gate
+        dyn_dec = decision.decision
+        dyn_lbl = {
+            "buy": "BUY terkendali",
+            "sell": "SELL / Hindari",
+            "hold": "HOLD",
+            "no_trade": "NO TRADE (gerbang risiko)",
+        }[dyn_dec]
+
         item["gate_status"] = dyn_gate
         item["decision"] = dyn_dec
         item["decision_label"] = dyn_lbl
+        item["decision_score"] = decision.score
+        item["invalidation"] = decision.invalidation
+        item["valid_until"] = decision.valid_until
+        item["rationale"] = decision.rationale
         counts[dyn_gate] += 1
 
         if group == "bank" and not item["is_bank"]:
@@ -301,7 +400,65 @@ def get_stock_detail(ticker: str, bars: int = Query(default=120, ge=30, le=600))
 
 @app.get("/api/stocks/{ticker}/quote")
 def refresh_quote(ticker: str):
-    return fetch_latest_quote(ticker.upper())
+    quote = fetch_latest_quote(ticker.upper())
+    quote.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
+    quote.setdefault("freshness_status", "delayed_or_eod")
+    quote.setdefault(
+        "license_note",
+        "Yahoo Finance quotes are delayed/EOD; public display and redistribution rights are not verified.",
+    )
+    return quote
+
+
+@app.get("/api/portfolio")
+def get_portfolio():
+    entries = portfolio.list_entries()
+    grouped: Dict[str, Dict] = {}
+    for entry in entries:
+        position = grouped.setdefault(
+            entry["ticker"],
+            {"ticker": entry["ticker"], "shares": 0, "cost_basis": 0.0, "entries_count": 0},
+        )
+        position["shares"] += entry["shares"]
+        position["cost_basis"] += entry["shares"] * entry["entry_price"]
+        position["entries_count"] += 1
+
+    positions = []
+    for position in grouped.values():
+        position["average_entry_price"] = position["cost_basis"] / position["shares"]
+        positions.append(position)
+    positions.sort(key=lambda position: position["ticker"])
+    return {"entries": entries, "positions": positions}
+
+
+@app.post("/api/portfolio/entries", status_code=201)
+def create_portfolio_entry(req: PortfolioEntryRequest):
+    try:
+        return portfolio.create_entry(**_portfolio_values(req))
+    except UnknownTickerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.put("/api/portfolio/entries/{entry_id}")
+def update_portfolio_entry(entry_id: int, req: PortfolioEntryRequest):
+    try:
+        entry = portfolio.update_entry(entry_id, **_portfolio_values(req))
+    except UnknownTickerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Portfolio entry not found.")
+    return entry
+
+
+@app.delete("/api/portfolio/entries/{entry_id}")
+def delete_portfolio_entry(entry_id: int):
+    if not portfolio.delete_entry(entry_id):
+        raise HTTPException(status_code=404, detail="Portfolio entry not found.")
+    return {"deleted": True}
 
 
 @app.post("/api/position-size")
@@ -384,15 +541,35 @@ def pipeline_status():
         return dict(_task_state)
 
 
+@app.get("/api/jobs/{job_id}")
+def pipeline_job(job_id: str):
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    return job
+
+
 @app.post("/api/pipeline/sync")
-def trigger_sync(req: SyncRequest):
+def trigger_sync(
+    req: SyncRequest,
+    request: Request,
+    _token: str = Depends(require_internal_token),
+):
+    enforce_trigger_rate_limit(request)
+    audit_action("pipeline.sync", "internal-api", req.scope, "started")
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
+    idempotency_key = f"sync:{req.scope}:{req.years}:{req.try_public_idx}"
+    job = create_job("sync", req.model_dump(), idempotency_key)
+    if job["status"] not in ("queued",):
+        return {"started": False, "job_id": job["job_id"], "status": job["status"]}
 
     def _worker():
         try:
+            claim_job(job["job_id"])
             _set_task(True, "sync", "Menyiapkan katalog emiten BEI...", 0, 1)
+            update_job(job["job_id"], status="running", progress=0, total=1)
             ensure_universe_seeded(try_public_idx=req.try_public_idx)
             with get_conn() as conn:
                 if req.scope == "banks":
@@ -404,25 +581,45 @@ def trigger_sync(req: SyncRequest):
             res = sync_ohlcv_universe(
                 tickers=tks,
                 years=req.years,
-                progress_cb=lambda m, p, tot: _set_task(True, "sync", m, p, tot),
+                progress_cb=lambda m, p, tot: (
+                    _set_task(True, "sync", m, p, tot),
+                    update_job(job["job_id"], status="running", progress=p, total=tot),
+                ),
             )
             _set_task(False, "sync", f"Sinkronisasi selesai: {res['ok_count']}/{res['total_requested']} emiten.", res["total_requested"], res["total_requested"], result=res)
+            update_job(job["job_id"], status="completed", progress=res["total_requested"], total=res["total_requested"], result=res)
         except Exception as exc:
             _set_task(False, "sync", f"Gagal sinkronisasi: {exc}", error=str(exc))
+            update_job(job["job_id"], status="failed", error=str(exc))
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"started": True, "kind": "sync"}
+    return {"started": True, "kind": "sync", "job_id": job["job_id"]}
 
 
 @app.post("/api/pipeline/train")
-def trigger_train(req: TrainRequest):
+def trigger_train(
+    req: TrainRequest,
+    request: Request,
+    _token: str = Depends(require_internal_token),
+):
+    enforce_trigger_rate_limit(request)
+    audit_action("pipeline.train", "internal-api", str(req.horizon), "started")
     with _task_lock:
         if _task_state["running"]:
             raise HTTPException(status_code=409, detail="Pipeline sedang berjalan.")
+    idempotency_key = (
+        f"train:{req.horizon}:{req.alpha}:{req.cp_method}:{req.z_block}:"
+        f"{req.if_block}:{req.train_window}:{req.cp_window}:{req.max_tickers}"
+    )
+    job = create_job("train", req.model_dump(), idempotency_key)
+    if job["status"] not in ("queued",):
+        return {"started": False, "job_id": job["job_id"], "status": job["status"]}
 
     def _worker():
         try:
+            claim_job(job["job_id"])
             _set_task(True, "train", "Memulai pelatihan walk-forward XGBoost...", 0, 1)
+            update_job(job["job_id"], status="running", progress=0, total=1)
             res = run_walk_forward_pipeline(
                 horizon=req.horizon,
                 alpha=req.alpha,
@@ -432,14 +629,37 @@ def trigger_train(req: TrainRequest):
                 train_window=req.train_window,
                 cp_window=req.cp_window,
                 max_tickers=req.max_tickers,
-                progress_cb=lambda m, p, tot: _set_task(True, "train", m, p, tot),
+                progress_cb=lambda m, p, tot: (
+                    _set_task(True, "train", m, p, tot),
+                    update_job(job["job_id"], status="running", progress=p, total=tot),
+                ),
             )
             _set_task(False, "train", f"Training selesai: {res['tickers_trained']} emiten, {res['total_oos_preds']} prediksi OOS.", res["tickers_trained"], res["tickers_trained"], result=res)
+            update_job(job["job_id"], status="completed", progress=res["tickers_trained"], total=res["tickers_trained"], result=res)
         except Exception as exc:
             _set_task(False, "train", f"Gagal training: {exc}", error=str(exc))
+            update_job(job["job_id"], status="failed", error=str(exc))
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"started": True, "kind": "train"}
+    return {"started": True, "kind": "train", "job_id": job["job_id"]}
+
+
+@app.get("/api/models/{ticker}/infer")
+def model_artifact_status(ticker: str, run_id: str, horizon: int = 5):
+    try:
+        return ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/models/{ticker}/infer")
+def model_infer(ticker: str, run_id: str, horizon: int, features: List[List[float]]):
+    try:
+        record = ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
+        result = predict_from_artifact(record["artifact_path"], features)
+        return {"ticker": ticker.upper(), "run_id": run_id, "horizon": horizon, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # Serve built React frontend at root if dist/ exists

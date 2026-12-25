@@ -282,3 +282,46 @@ export interface PositionSizeResult {
   tick_size?: number;
   note?: string;
 }
+
+export interface PortfolioEntry {
+  id: number;
+  ticker: string;
+  shares: number;
+  entry_price: number;
+  transaction_date: string;
+  created_at: string;
+}
+
+export interface PortfolioPosition {
+  ticker: string;
+  shares: number;
+  cost_basis: number;
+  average_entry_price: number;
+  entries_count: number;
+}
+
+export interface PortfolioResponse {
+  entries: PortfolioEntry[];
+  positions: PortfolioPosition[];
+}
+
+export interface PortfolioEntryPayload {
+  ticker: string;
+  shares?: number;
+  lots?: number;
+  entry_price: number;
+  transaction_date: string;
+}
+
+export interface QuoteRefreshResponse {
+  ok: boolean;
+  ticker: string;
+  price?: number;
+  change_pct?: number;
+  date?: string;
+  source?: string;
+  fetched_at?: string;
+  freshness_status?: "delayed_or_eod" | "fresh" | "stale";
+  license_note?: string;
+  error?: string;
+}

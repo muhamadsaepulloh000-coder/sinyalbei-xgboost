@@ -2,7 +2,10 @@
 
 import json
 import sqlite3
+import shutil
+from datetime import datetime, timezone
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterable, List, Dict, Optional
 
 from .config import DB_PATH
@@ -33,6 +36,12 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version      INTEGER PRIMARY KEY,
+                applied_at   TEXT NOT NULL,
+                description  TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS issuers (
                 ticker          TEXT PRIMARY KEY,
                 yahoo_symbol    TEXT NOT NULL,
@@ -208,8 +217,97 @@ def init_db() -> None:
                 run_id      TEXT NOT NULL,
                 abs_err_pct REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS jobs (
+                job_id           TEXT PRIMARY KEY,
+                kind             TEXT NOT NULL,
+                status           TEXT NOT NULL,
+                progress         INTEGER NOT NULL DEFAULT 0,
+                total            INTEGER NOT NULL DEFAULT 0,
+                request_json     TEXT,
+                idempotency_key  TEXT NOT NULL UNIQUE,
+                result_json      TEXT,
+                error            TEXT,
+                started_at       TEXT,
+                finished_at      TEXT,
+                updated_at       TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS job_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id      TEXT NOT NULL,
+                status      TEXT NOT NULL,
+                message     TEXT NOT NULL,
+                created_at  TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS model_artifacts (
+                ticker          TEXT NOT NULL,
+                run_id          TEXT NOT NULL,
+                horizon         INTEGER NOT NULL,
+                artifact_path   TEXT NOT NULL,
+                artifact_sha256 TEXT NOT NULL,
+                metadata_json   TEXT NOT NULL,
+                created_at      TEXT NOT NULL,
+                PRIMARY KEY (ticker, run_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS market_events (
+                ticker       TEXT NOT NULL,
+                event_type   TEXT NOT NULL,
+                event_date   TEXT NOT NULL,
+                source       TEXT NOT NULL,
+                fetched_at   TEXT NOT NULL,
+                license_note TEXT NOT NULL,
+                PRIMARY KEY (ticker, event_type, event_date)
+            );
+
+            CREATE TABLE IF NOT EXISTS news_items (
+                ticker       TEXT NOT NULL,
+                headline     TEXT NOT NULL,
+                url          TEXT NOT NULL,
+                published_at TEXT NOT NULL,
+                fetched_at   TEXT NOT NULL,
+                source       TEXT NOT NULL,
+                license_note TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS portfolio_entries (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                ticker           TEXT NOT NULL REFERENCES issuers(ticker),
+                shares           INTEGER NOT NULL CHECK (shares > 0),
+                entry_price      REAL NOT NULL CHECK (entry_price > 0),
+                transaction_date TEXT NOT NULL,
+                created_at       TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_portfolio_entries_ticker
+                ON portfolio_entries (ticker, id);
             """
         )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO schema_migrations (version, applied_at, description)
+            VALUES (1, ?, 'Initial SinyalBEI schema')
+            """,
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO schema_migrations (version, applied_at, description)
+            VALUES (2, ?, 'Manual portfolio entries')
+            """,
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+
+
+def backup_db(source: Path, destination_dir: Path) -> Path:
+    source = Path(source)
+    destination_dir = Path(destination_dir)
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    destination = destination_dir / f"{source.stem}-{timestamp}.db"
+    shutil.copy2(source, destination)
+    return destination
 
 
 def upsert_issuers(items: Iterable[Dict]) -> None:
