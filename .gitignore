@@ -10,11 +10,16 @@
 venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.ruff_cache/
 
 # Frontend dependencies and build output
 node_modules/
 frontend/dist/
+artifacts/
+backend/models/
+backend/backups/
 
 # Local SQLite sidecars and logs
 backend/data/*.db-*
