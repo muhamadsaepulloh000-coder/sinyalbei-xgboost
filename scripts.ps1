@@ -19,7 +19,7 @@ switch ($Action) {
         & npm --prefix (Join-Path $root "frontend") run build
     }
     "backup" {
-        $backupCommand = 'from pathlib import Path; from app.db import backup_db; print(backup_db(Path("data/sinyalbei.db"), Path("backups")))'
+        $backupCommand = 'from pathlib import Path; from app.data.repository import backup_db; print(backup_db(Path("data/sinyalbei.db"), Path("backups")))'
         Push-Location (Join-Path $root "backend")
         try {
             & $python -c $backupCommand

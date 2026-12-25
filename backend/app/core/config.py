@@ -1,7 +1,7 @@
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-BACKEND_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[3]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = BACKEND_DIR / "data" / "sinyalbei.db"
 MODEL_DIR = BACKEND_DIR / "models"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"

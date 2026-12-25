@@ -1,15 +1,9 @@
-import sys
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app import db
+from app.data import repository as db
 
 
 @pytest.fixture
@@ -152,10 +146,10 @@ def test_portfolio_api_updates_and_deletes_an_entry(client):
 
 
 def test_quote_refresh_includes_source_fetch_time_and_license_limits(monkeypatch, client):
-    from app import main
+    from app.api.routes import stocks
 
     monkeypatch.setattr(
-        main,
+        stocks,
         "fetch_latest_quote",
         lambda ticker: {
             "ok": True,

@@ -4,7 +4,7 @@ import math
 from datetime import date, datetime, timezone
 from typing import Dict, List, Optional
 
-from .db import get_conn
+from .data.repository import get_conn
 
 
 class UnknownTickerError(ValueError):

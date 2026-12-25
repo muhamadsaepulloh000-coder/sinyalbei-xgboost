@@ -1,13 +1,6 @@
-import sys
-from pathlib import Path
-
 from fastapi.testclient import TestClient
 
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.db import init_db
+from app.data.repository import init_db
 from app.ml.registry import ModelRegistry
 from app.main import app
 

@@ -1,10 +1,3 @@
-import sys
-from pathlib import Path
-
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
 from app.domain.decision_engine import (
     DecisionContext,
     decision_context_from_signal,
@@ -58,7 +51,7 @@ def test_conflicting_horizons_default_to_hold():
     assert result.gate == "lolos"
 
 
-def test_holding_with_wide_conformal_interval_remains_warning():
+def test_wide_conformal_interval_holds_without_marking_risk_gate_warning():
     context = DecisionContext(
         ticker_status="aktif",
         stale_minutes=10,
@@ -78,7 +71,33 @@ def test_holding_with_wide_conformal_interval_remains_warning():
     result = evaluate_decision(context)
 
     assert result.decision == "hold"
-    assert result.gate == "waspada"
+    assert result.gate == "lolos"
+    assert "lebar interval CP" in result.rationale
+
+
+def test_single_neutral_prediction_is_not_reported_as_inconsistent_horizons():
+    context = DecisionContext(
+        ticker_status="aktif",
+        stale_minutes=0,
+        anomaly_zscore=0.5,
+        anomaly_iforest=0.4,
+        predicted_returns=[0.2],
+        cp_lower_pct=-2.0,
+        cp_upper_pct=2.0,
+        cp_width_pct=4.0,
+        atr_pct=1.0,
+        liquidity_ok=True,
+        drift_active=False,
+        active_event=False,
+        horizon_days=3,
+    )
+
+    result = evaluate_decision(context)
+
+    assert result.decision == "hold"
+    assert result.gate == "lolos"
+    assert "horizon prediksi tidak konsisten" not in result.rationale
+    assert "horizon" not in result.invalidation.lower()
 
 
 def test_historical_adwin_count_does_not_activate_drift_gate():

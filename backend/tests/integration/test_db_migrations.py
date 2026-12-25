@@ -1,12 +1,5 @@
 import sqlite3
-import sys
-from pathlib import Path
-
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.db import backup_db, init_db
+from app.data.repository import backup_db, init_db
 
 
 def test_backup_db_creates_valid_sqlite_copy(tmp_path):
@@ -24,11 +17,11 @@ def test_backup_db_creates_valid_sqlite_copy(tmp_path):
 
 
 def test_init_db_records_portfolio_migration_and_table(monkeypatch, tmp_path):
-    import app.db as db
+    import app.data.repository as db
 
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "portfolio.db")
     init_db()
-    from app.db import get_conn
+    from app.data.repository import get_conn
 
     with get_conn() as conn:
         row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
@@ -36,5 +29,5 @@ def test_init_db_records_portfolio_migration_and_table(monkeypatch, tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table' AND name='portfolio_entries'"
         ).fetchone()
 
-    assert row["version"] == 2
+    assert row["version"] == 3
     assert table is not None

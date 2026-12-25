@@ -1,17 +1,13 @@
 """Unit & anti-leakage tests for SinyalBEI Python ML pipeline."""
 
-import sys
-from pathlib import Path
 import numpy as np
 import pandas as pd
 
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from app.features import FEATURE_COLUMNS, build_causal_features
-from app.idx_rules import compute_position_size, get_tick_size, round_to_tick
-from app.models import ADWINDetector
+from app.ml.features import FEATURE_COLUMNS, build_causal_features
+from app.domain.idx_rules import compute_position_size, get_tick_size, round_to_tick
+from app.ml.anomaly import _classify_anomaly
+from app.ml.conformal import _conformal_quantile
+from app.ml.drift import ADWINDetector
 
 
 def _make_sample_ohlcv(n: int = 120) -> pd.DataFrame:
@@ -76,3 +72,23 @@ def test_adwin_detects_mean_shift():
         if det.update(float(rng.normal(5.8, 0.35))):
             drifts += 1
     assert drifts >= 1, "ADWIN should detect a clear distribution shift from 1.2 to 5.8"
+
+
+def test_conformal_quantile_uses_finite_sample_order_statistic():
+    assert _conformal_quantile(np.array([4.0, 1.0, 2.0]), alpha=0.25) == 4.0
+    assert _conformal_quantile(np.array([]), alpha=0.25) == 4.5
+
+
+def test_anomaly_classifier_preserves_blocking_threshold_behavior():
+    status, category, _ = _classify_anomaly(
+        z_score=2.0,
+        if_score=0.2,
+        ret_1d=0.0,
+        z_warn=1.8,
+        z_block=2.0,
+        if_warn=0.5,
+        if_block=0.65,
+    )
+
+    assert status == "diblokir"
+    assert category == "Divergensi harga-volume"

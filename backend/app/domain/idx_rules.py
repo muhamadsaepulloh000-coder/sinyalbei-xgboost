@@ -1,6 +1,6 @@
 """Pure Bursa Efek Indonesia (IDX / BEI) market rules & tick rounding."""
 
-from .config import IDX_FEE_BUY, IDX_FEE_SELL, IDX_LOT_SIZE
+from ..core.config import IDX_FEE_BUY, IDX_FEE_SELL, IDX_LOT_SIZE
 
 
 def get_tick_size(price: float) -> int:
