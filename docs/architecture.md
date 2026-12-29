@@ -1,38 +1,40 @@
 # Architecture
 
-SinyalBEI is a research and decision-support application. It records market data and
-model results locally, serves an HTTP API with FastAPI, and delivers a React single-page
-application built by Vite.
+SinyalBEI is a layered research and decision-support application for Indonesia Stock Exchange (IDX / BEI) equities and banks.
 
 ```text
-Yahoo Finance (.JK; delayed quote or EOD history)
+Market Data Provider Adapter (Yahoo Finance .JK default; LicensedIdxProvider hook)
+        |  (retry + backoff + TTL quote cache + DataQualityReport validation)
+        v
+backend/app/data_fetcher.py ---> backend/data/sinyalbei.db (SQLite WAL + v001..v003 migrations)
+        |                                     |
+        |                       +-------------+-------------+
+        |                       |                           |
+        v                       v                           v
+backend/app/ml/features.py   jobs / job_locks         audit_logs /
+  (causal zero-leakage)      job_events               data_quality_checks /
+        |                       |                     decision_configs
+        v                       v
+backend/app/ml/trainer.py <--- backend/app/jobs/worker.py (standalone or embedded queue)
+  - XGBoost + TreeSHAP
+  - Split & Sliding-Window CP
+  - Z-Score + Isolation Forest
+  - ADWIN Drift Detector
+  - Backtester (fees + slippage + spread + liquidity)
+  - ModelRegistry (joblib + metadata + SHA-256)
         |
         v
-backend/app/data_fetcher.py -----> backend/data/sinyalbei.db
-        |                                  |
-        v                                  v
-backend/app/features.py ------> backend/app/models.py
-                                           |
-                                           v
-                                 backend/app/main.py (FastAPI)
-                                           |
-                         API + frontend/dist static assets
-                                           |
-                                           v
-                                   Browser (React/Vite)
+backend/app/domain/decision_engine.py (parameterized, volatility-adaptive, event gate)
+        |
+        v
+backend/app/main.py (FastAPI: RBAC auth, CORS allowlist, rate limit, correlation ID, JSON logs)
+        |
+        v
+frontend/dist (React 18 + TypeScript: DataStatusBanner, ErrorBoundary, HiDPI Canvas charts)
 ```
 
-The backend entry point is `backend/app/main.py`; it initializes SQLite, exposes the API,
-and serves the built frontend from `frontend/dist`. The frontend development server runs
-separately and proxies API requests to the backend. Model artifacts are stored under
-`backend/models/`; the local database remains at `backend/data/sinyalbei.db`.
-
-The data provider supplies historical daily OHLCV and quotes that may be delayed by about
-15 minutes during market hours or available only as end-of-day data. This is not a
-sub-five-second live feed. Display and redistribution rights have not been verified.
-Paid Level-2/order-flow data, company news feeds, and automatic order execution are not
-part of the application.
-
-Signals and portfolio valuations are informational outputs, not investment advice or a
-guarantee of accuracy or profit. The application does not connect to a broker or submit
-orders.
+## Key Security & Reliability Guarantees
+- **Auth & RBAC:** Token authentication (`Authorization: Bearer` / `X-Internal-Token`) with `admin` / `researcher` roles, rate limiting, CORS allowlist, and persistent `audit_logs`.
+- **Job Queue Reliability:** SQLite `jobs`, `job_events`, and `job_locks` survive API restarts; standalone worker runs via `python -m app.jobs.worker`.
+- **Reproducibility:** Trained models are persisted per `(ticker, run_id)` via `ModelRegistry` with SHA-256 checksums and verified during inference.
+- **Data Limits:** Default provider is free/delayed Yahoo Finance (`.JK`), with no Level-2/orderbook feed or automated broker execution. All outputs are informational research signals, not investment advice.

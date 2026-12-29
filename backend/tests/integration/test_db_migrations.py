@@ -28,6 +28,17 @@ def test_init_db_records_portfolio_migration_and_table(monkeypatch, tmp_path):
         table = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='portfolio_entries'"
         ).fetchone()
+        bs_table = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='bootstrap_comparisons'"
+        ).fetchone()
+        sig_cols = {r["name"] for r in conn.execute("PRAGMA table_info(signals)").fetchall()}
+        ser_cols = {r["name"] for r in conn.execute("PRAGMA table_info(backtest_series)").fetchall()}
+        abl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(ablation_metrics)").fetchall()}
 
-    assert row["version"] == 3
+    assert row["version"] == 4
     assert table is not None
+    assert bs_table is not None
+    assert "drift_recent" in sig_cols
+    assert "full_sys" in ser_cols
+    assert "profit_factor" in abl_cols
+    assert "capacity_rejected" in abl_cols

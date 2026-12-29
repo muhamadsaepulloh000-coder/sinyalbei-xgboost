@@ -17,7 +17,7 @@ from ...domain.decision_engine import (
     decision_context_from_signal,
     evaluate_decision,
 )
-from ...domain.idx_rules import get_tick_size
+from ...domain.idx_rules import get_tick_size, round_to_tick
 from ...domain.market_context import build_stress_scenarios, compute_market_context
 from ...domain.universe import IHSG_SYMBOL
 
@@ -57,6 +57,22 @@ def get_stock_detail(
             if s_row:
                 sig = dict(s_row)
                 sig["shap"] = json.loads(sig.pop("shap_json"))
+                sig["model_as_of_date"] = sig["as_of_date"]
+                # Overlay newest synced OHLCV market price when daily_ohlcv is newer than frozen model run
+                if ohlcv_full:
+                    latest_bar = ohlcv_full[-1]
+                    if str(latest_bar["trade_date"]) > str(sig["as_of_date"]):
+                        prev_bar = ohlcv_full[-2] if len(ohlcv_full) >= 2 else latest_bar
+                        fresh_spot = float(latest_bar["close_price"])
+                        fresh_prev = float(prev_bar["close_price"])
+                        fresh_chg = ((fresh_spot - fresh_prev) / fresh_prev * 100.0) if fresh_prev > 0 else 0.0
+                        sig["spot_price"] = round(fresh_spot, 2)
+                        sig["prev_close"] = round(fresh_prev, 2)
+                        sig["change_pct"] = round(fresh_chg, 2)
+                        sig["as_of_date"] = str(latest_bar["trade_date"])
+                        sig["pred_price"] = round_to_tick(fresh_spot * (1.0 + float(sig["pred_return_pct"]) / 100.0))
+                        sig["cp_lower_price"] = round_to_tick(fresh_spot * (1.0 + float(sig["cp_lower_pct"]) / 100.0), "floor")
+                        sig["cp_upper_price"] = round_to_tick(fresh_spot * (1.0 + float(sig["cp_upper_pct"]) / 100.0), "ceil")
                 sig["tick_size"] = get_tick_size(sig["spot_price"])
             h_rows = conn.execute(
                 "SELECT * FROM signal_history WHERE run_id=? AND ticker=? ORDER BY trade_date DESC",

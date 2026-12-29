@@ -2,12 +2,18 @@
 
 import sqlite3
 
-from . import v001_initial_schema, v002_manual_portfolio, v003_reliability_observability
+from . import (
+    v001_initial_schema,
+    v002_manual_portfolio,
+    v003_reliability_observability,
+    v004_bab3_alignment,
+)
 
 _MIGRATIONS = (
     v001_initial_schema.apply,
     v002_manual_portfolio.apply,
     v003_reliability_observability.apply,
+    v004_bab3_alignment.apply,
 )
 
 

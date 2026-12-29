@@ -15,7 +15,7 @@ from ...domain.decision_engine import (
     evaluate_decision,
     load_active_decision_config,
 )
-from ...domain.idx_rules import get_tick_size
+from ...domain.idx_rules import get_tick_size, round_to_tick
 from ...ml.features import FEATURE_COLUMNS
 from ...ml.predictor import predict_from_artifact
 from ...ml.registry import ModelRegistry
@@ -42,7 +42,8 @@ def list_signals(
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT s.*, i.company_name, i.sector, i.is_bank, i.is_lq45, i.board, i.trading_status, i.note
+            SELECT s.*, i.company_name, i.sector, i.is_bank, i.is_lq45, i.board, i.trading_status, i.note,
+                   i.last_date AS issuer_last_date, i.last_close AS issuer_last_close
             FROM signals s
             JOIN issuers i ON s.ticker = i.ticker
             WHERE s.run_id = ?
@@ -50,6 +51,38 @@ def list_signals(
             """,
             (run_id,),
         ).fetchall()
+        stale_tickers = [
+            r["ticker"]
+            for r in rows
+            if r["issuer_last_date"] and str(r["issuer_last_date"]) > str(r["as_of_date"])
+        ]
+        prev_close_map = {}
+        if stale_tickers:
+            ph = ",".join("?" for _ in stale_tickers)
+            recent_bars = conn.execute(
+                f"""
+                SELECT ticker, trade_date, close_price FROM (
+                    SELECT ticker, trade_date, close_price,
+                           ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY trade_date DESC) AS rn
+                    FROM daily_ohlcv
+                    WHERE ticker IN ({ph})
+                ) WHERE rn <= 2
+                ORDER BY ticker, trade_date DESC
+                """,
+                stale_tickers,
+            ).fetchall()
+            grouped = {}
+            for b in recent_bars:
+                grouped.setdefault(b["ticker"], []).append(b)
+            for tk, bars in grouped.items():
+                if bars:
+                    cur_b = bars[0]
+                    prv_b = bars[1] if len(bars) >= 2 else cur_b
+                    prev_close_map[tk] = (
+                        str(cur_b["trade_date"]),
+                        float(cur_b["close_price"]),
+                        float(prv_b["close_price"]),
+                    )
 
     z_thr = z_block if z_block is not None else float(latest["z_threshold"])
     if_thr = if_block if if_block is not None else float(latest["if_threshold"])
@@ -76,6 +109,20 @@ def list_signals(
     for r in rows:
         item = dict(r)
         item.pop("shap_json", None)
+        item.pop("issuer_last_date", None)
+        item.pop("issuer_last_close", None)
+        item["model_as_of_date"] = item["as_of_date"]
+        fresh_pair = prev_close_map.get(item["ticker"])
+        if fresh_pair and fresh_pair[0] > str(item["as_of_date"]):
+            fresh_dt, fresh_spot, fresh_prev = fresh_pair
+            fresh_chg = ((fresh_spot - fresh_prev) / fresh_prev * 100.0) if fresh_prev > 0 else 0.0
+            item["spot_price"] = round(fresh_spot, 2)
+            item["prev_close"] = round(fresh_prev, 2)
+            item["change_pct"] = round(fresh_chg, 2)
+            item["as_of_date"] = fresh_dt
+            item["pred_price"] = round_to_tick(fresh_spot * (1.0 + float(item["pred_return_pct"]) / 100.0))
+            item["cp_lower_price"] = round_to_tick(fresh_spot * (1.0 + float(item["cp_lower_pct"]) / 100.0), "floor")
+            item["cp_upper_price"] = round_to_tick(fresh_spot * (1.0 + float(item["cp_upper_pct"]) / 100.0), "ceil")
         item["tick_size"] = get_tick_size(item["spot_price"])
 
         active_event = evaluate_event_gate(events_by_ticker.get(item["ticker"], []), item["as_of_date"], window_days=1) == "NO_TRADE"

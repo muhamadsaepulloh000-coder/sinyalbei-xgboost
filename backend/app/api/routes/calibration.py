@@ -60,6 +60,10 @@ def get_ablation():
         metrics = [dict(r) for r in conn.execute("SELECT * FROM ablation_metrics WHERE run_id=? AND scope='PORTFOLIO'", (run_id,)).fetchall()]
         series = [dict(r) for r in conn.execute("SELECT * FROM backtest_series WHERE run_id=? ORDER BY trade_date ASC", (run_id,)).fetchall()]
         trades = [dict(r) for r in conn.execute("SELECT ticker, entry_date, exit_date, entry_price, exit_price, gross_ret_pct, net_ret_pct, exit_reason, vol_zscore FROM backtest_trades WHERE run_id=? ORDER BY entry_date DESC", (run_id,)).fetchall()]
+        try:
+            bootstrap = [dict(r) for r in conn.execute("SELECT comparison, is_primary, mean_diff_pct, ci_low_pct, ci_high_pct, p_value, p_value_holm, significant_95, n_days, n_reps FROM bootstrap_comparisons WHERE run_id=? ORDER BY is_primary DESC, id ASC", (run_id,)).fetchall()]
+        except Exception:
+            bootstrap = []
 
     # Fee & slippage sensitivity analysis on executed sample trades
     executed = [t for t in trades if t["exit_reason"] != "Batal anomali"]
@@ -78,11 +82,12 @@ def get_ablation():
             "sample_trades": len(executed),
         })
 
-    # Simple Deflated Sharpe haircut note (penalizing multiple-testing / trials=5 variants)
-    full = next((m for m in metrics if m["variant"] == "xgb_cp_vol"), None)
-    raw_sr = float(full["sharpe_ratio"]) if full else 0.0
+    # Simple Deflated Sharpe haircut note (prefer V5 full_sys when available, else V4 xgb_cp_vol)
+    full = next((m for m in metrics if m["variant"] == "full_sys"), None) or next((m for m in metrics if m["variant"] == "xgb_cp_vol"), None)
+    raw_sr = float(full["sharpe_ratio"]) if (full and full["sharpe_ratio"] is not None) else 0.0
     n_obs = max(30, len(series))
-    trial_penalty = math.sqrt(2.0 * math.log(5.0) / n_obs)
+    n_trials = max(5, len([m for m in metrics if m["variant"] != "naive"]))
+    trial_penalty = math.sqrt(2.0 * math.log(float(n_trials)) / n_obs)
     deflated_sr = round(raw_sr - trial_penalty, 2)
 
     return {
@@ -91,11 +96,12 @@ def get_ablation():
         "metrics": metrics,
         "series": series,
         "trades": trades,
+        "bootstrap": bootstrap,
         "sensitivity": sensitivity,
         "robustness": {
             "raw_sharpe": round(raw_sr, 2),
             "deflated_sharpe_proxy": deflated_sr,
-            "trials_adjusted": 5,
+            "trials_adjusted": n_trials,
             "oos_observations": n_obs,
         },
     }

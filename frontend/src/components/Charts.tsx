@@ -739,8 +739,10 @@ export const EquityDrawdownCharts: React.FC<{
     const ddC = ddRef.current;
     if (!eqC || !ddC || series.length === 0) return;
 
+    const hasFullSys = series.some((p) => p.full_sys !== null && p.full_sys !== undefined);
     const meta = [
-      { key: "xgb_cp_vol", color: COLORS.navy, w: 2.3, dash: [] as number[] },
+      ...(hasFullSys ? [{ key: "full_sys", color: COLORS.navy, w: 2.5, dash: [] as number[] }] : []),
+      { key: "xgb_cp_vol", color: hasFullSys ? "#334155" : COLORS.navy, w: hasFullSys ? 1.8 : 2.3, dash: hasFullSys ? [6, 2] : ([] as number[]) },
       { key: "xgb_cp", color: COLORS.bull, w: 1.7, dash: [] as number[] },
       { key: "xgb_vol", color: COLORS.teal, w: 1.5, dash: [4, 2] },
       { key: "xgb_only", color: COLORS.warn, w: 1.5, dash: [6, 3] },
@@ -760,7 +762,9 @@ export const EquityDrawdownCharts: React.FC<{
     series.forEach((p) => {
       meta.forEach((m) => {
         if (!active[m.key]) return;
-        const v = Number((p as unknown as Record<string, number>)[m.key]);
+        const raw = (p as unknown as Record<string, number | null | undefined>)[m.key];
+        if (raw === null || raw === undefined || !isFinite(Number(raw))) return;
+        const v = Number(raw);
         if (v < minV) minV = v;
         if (v > maxV) maxV = v;
       });
@@ -852,7 +856,7 @@ export const EquityDrawdownCharts: React.FC<{
       if (!active[m.key]) return;
       dd.ctx.save();
       dd.ctx.strokeStyle = m.color;
-      dd.ctx.lineWidth = m.key === "xgb_cp_vol" ? 2.1 : 1.4;
+      dd.ctx.lineWidth = m.key === "full_sys" || m.key === "xgb_cp_vol" ? 2.1 : 1.4;
       dd.ctx.setLineDash(m.dash);
       dd.ctx.beginPath();
       ddMap[m.key].forEach((dv, i) => {

@@ -271,8 +271,24 @@ def fetch_latest_quote(ticker: str, use_cache: bool = True) -> Dict:
         last = rows[-1]
         prev = rows[-2] if len(rows) >= 2 else last
         chg_pct = ((last[5] - prev[5]) / prev[5] * 100.0) if prev[5] > 0 else 0.0
-        if not ticker.startswith("^") and report.valid:
-            save_ohlcv_rows(ticker, rows, fetched_at)
+        if report.valid:
+            if ticker.startswith("^"):
+                with get_conn() as conn:
+                    conn.executemany(
+                        """
+                        INSERT INTO daily_ohlcv (ticker, trade_date, open_price, high_price, low_price, close_price, volume)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(ticker, trade_date) DO UPDATE SET
+                            open_price=excluded.open_price,
+                            high_price=excluded.high_price,
+                            low_price=excluded.low_price,
+                            close_price=excluded.close_price,
+                            volume=excluded.volume
+                        """,
+                        rows,
+                    )
+            else:
+                save_ohlcv_rows(ticker, rows, fetched_at)
         result = {
             "ok": report.valid,
             "ticker": ticker,

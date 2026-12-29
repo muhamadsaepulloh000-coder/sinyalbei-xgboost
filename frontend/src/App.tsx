@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api, fmtFullDate, fmtIdr, fmtNum, fmtPrice, fmtShortDate, fmtSigned } from "./api";
 import { Badge } from "./components/Badge";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Portfolio } from "./components/Portfolio";
+import { DataStatusBanner } from "./features/data-status/DataStatusBanner";
+import { DecisionIntelPanel } from "./features/decision-intel/DecisionIntelPanel";
 import {
   AnomalyScatterChart,
   CalibrationCurveChart,
@@ -45,7 +48,8 @@ export default function App() {
   const [windowBars, setWindowBars] = useState(75);
   const [hollowMode, setHollowMode] = useState(false);
 
-  // Live anomaly threshold simulation
+  // Live anomaly threshold & risk mode (default konservatif)
+  const [riskMode, setRiskMode] = useState<"konservatif" | "moderat" | "agresif">("konservatif");
   const [zBlock, setZBlock] = useState(2.0);
   const [ifBlock, setIfBlock] = useState(0.65);
 
@@ -64,6 +68,7 @@ export default function App() {
 
   // Backtest curve toggles
   const [btActive, setBtActive] = useState<Record<string, boolean>>({
+    full_sys: true,
     xgb_cp_vol: true,
     xgb_cp: true,
     xgb_vol: true,
@@ -89,7 +94,7 @@ export default function App() {
       setLoadError(null);
       const [m, sigs] = await Promise.all([
         api.getMeta(),
-        api.getSignals({ z_block: zBlock, if_block: ifBlock }),
+        api.getSignals({ z_block: zBlock, if_block: ifBlock, risk_mode: riskMode }),
       ]);
       setMeta(m);
       setSignalsData(sigs);
@@ -99,7 +104,7 @@ export default function App() {
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Gagal menghubungi backend Python FastAPI.");
     }
-  }, [zBlock, ifBlock, selectedTicker]);
+  }, [zBlock, ifBlock, riskMode, selectedTicker]);
 
   useEffect(() => {
     void refreshCore();
@@ -127,20 +132,21 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [meta?.task.running, refreshCore, showToast, view, zBlock, ifBlock, selectedTicker]);
 
-  // Load active stock detail
+  // Load active stock detail (incl. 3-layer decision, market context & stress test)
   useEffect(() => {
     if (!selectedTicker) return;
-    void api.getStock(selectedTicker, 160).then((d) => {
+    void api.getStock(selectedTicker, 160, riskMode, calcCapital).then((d) => {
       setStockDetail(d);
       if (d.signal) {
         setCalcEntry(Math.round(d.signal.spot_price));
-        const anchor = d.signal.cp_lower_pct <= -1.25
-          ? d.signal.cp_lower_price
-          : Math.max(50, Math.floor((d.signal.spot_price * (1 - Math.max(1.8, d.signal.q_hat_pct) / 100)) / d.signal.tick_size) * d.signal.tick_size);
+        const anchor = d.decision_detail?.action_levels.stop_loss_idr
+          ?? (d.signal.cp_lower_pct <= -1.25
+            ? d.signal.cp_lower_price
+            : Math.max(50, Math.floor((d.signal.spot_price * (1 - Math.max(1.8, d.signal.q_hat_pct) / 100)) / d.signal.tick_size) * d.signal.tick_size));
         setCalcStop(Math.min(Math.round(d.signal.spot_price - d.signal.tick_size), Math.round(anchor)));
       }
     }).catch(() => {});
-  }, [selectedTicker, meta?.latest_run?.run_id]);
+  }, [selectedTicker, meta?.latest_run?.run_id, riskMode, calcCapital]);
 
   // Load secondary views lazily
   useEffect(() => {
@@ -217,13 +223,20 @@ export default function App() {
     if (!selectedTicker) return;
     setRefreshingQuote(true);
     try {
-      const q = await api.refreshQuote(selectedTicker);
-      if (q.ok) {
-        showToast(`${selectedTicker} diperbarui: ${fmtPrice(q.price || 0)} (${fmtSigned(q.change_pct || 0, 2, "%")})`);
-        const d = await api.getStock(selectedTicker, 160);
-        setStockDetail(d);
+      const [qRes] = await Promise.allSettled([
+        api.refreshQuote(selectedTicker),
+        api.refreshQuote("^JKSE"),
+      ]);
+      const q = qRes.status === "fulfilled" ? qRes.value : null;
+      if (q && q.ok) {
+        showToast(`${selectedTicker} & IHSG diperbarui: ${fmtPrice(q.price || 0)} (${fmtSigned(q.change_pct || 0, 2, "%")}, ${q.date ?? ""})`);
+        await Promise.all([
+          api.getStock(selectedTicker, 160, riskMode, calcCapital).then(setStockDetail),
+          api.getSignals({ z_block: zBlock, if_block: ifBlock, risk_mode: riskMode }).then(setSignalsData),
+          api.getMeta().then(setMeta),
+        ]);
       } else {
-        showToast(`Gagal memperbarui quote: ${q.error}`);
+        showToast(`Gagal memperbarui quote: ${q?.error ?? "Koneksi gagal"}`);
       }
     } finally {
       setRefreshingQuote(false);
@@ -284,7 +297,7 @@ export default function App() {
   const ablationMddReduction = useMemo(() => {
     const rows = ablation?.metrics ?? [];
     const xgbOnly = rows.find((r) => r.variant === "xgb_only");
-    const full = rows.find((r) => r.variant === "xgb_cp_vol");
+    const full = rows.find((r) => r.variant === "full_sys") ?? rows.find((r) => r.variant === "xgb_cp_vol");
     if (!xgbOnly || !full) return null;
     return Number((full.max_drawdown_pct - xgbOnly.max_drawdown_pct).toFixed(2));
   }, [ablation]);
@@ -329,6 +342,7 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        <DataStatusBanner meta={meta} />
         {loadError && (
           <div className="progress-strip" style={{ background: "var(--bear-bg)", borderColor: "rgba(166,38,38,0.3)", color: "var(--bear)" }}>
             <strong>Koneksi API backend terputus:</strong> {loadError}
@@ -367,6 +381,7 @@ export default function App() {
 
         {/* VIEW 1: MEJA KEPUTUSAN */}
         {view === "desk" && (
+          <ErrorBoundary title="Meja Keputusan gagal dimuat">
           <div className="desk-layout">
             <aside className="watchlist-panel" aria-label="Daftar pantau saham dan bank BEI">
               <div className="rail-head">
@@ -441,6 +456,9 @@ export default function App() {
                       <span>Papan: {stockDetail?.issuer.board ?? "—"}{stockDetail?.issuer.is_lq45 ? " (LQ45)" : ""}</span>
                       <span>Data: {stockDetail?.issuer.row_count ?? 0} hari bursa</span>
                       {activeSig && <span>Tick BEI: Rp {activeSig.tick_size}</span>}
+                      {activeSig?.model_as_of_date && activeSig.model_as_of_date !== activeSig.as_of_date && (
+                        <span className="warn-text">Harga: {activeSig.as_of_date} | Model sinyal: {activeSig.model_as_of_date}</span>
+                      )}
                     </div>
                   </div>
                   <div className="price-verdict">
@@ -454,6 +472,7 @@ export default function App() {
                         </div>
                         <div className="verdict-box">
                           <Badge kind={activeSig.decision === "buy" ? "buy" : activeSig.decision === "sell" ? "sell" : activeSig.decision === "no_trade" ? "no_trade" : "hold"} label={activeSig.decision_label} />
+                          {activeSig.drift_recent === 1 && <Badge kind="waspada" label="Drift ADWIN 20H" />}
                           <button type="button" className="btn btn-sm" disabled={refreshingQuote} onClick={handleRefreshQuote}>
                             {refreshingQuote ? "Memuat..." : "Segarkan harga"}
                           </button>
@@ -495,6 +514,22 @@ export default function App() {
                   </>
                 )}
               </section>
+
+              {stockDetail?.decision_detail && (
+                <ErrorBoundary title="Panel evaluasi keputusan gagal dimuat">
+                  <DecisionIntelPanel
+                    decision={stockDetail.decision_detail}
+                    marketContext={stockDetail.market_context}
+                    stressTest={stockDetail.stress_test}
+                    detail={stockDetail}
+                    riskMode={riskMode}
+                    onRiskModeChange={(m) => {
+                      setRiskMode(m);
+                      showToast(`Profil risiko diubah ke ${m}.`);
+                    }}
+                  />
+                </ErrorBoundary>
+              )}
 
               <section className="panel">
                 <div className="panel-head">
@@ -655,6 +690,7 @@ export default function App() {
               </section>
             </div>
           </div>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 2: SCREENER */}
@@ -765,9 +801,17 @@ export default function App() {
                 <h1>Kalibrasi Conformal Prediction dan deteksi concept drift ADWIN</h1>
                 <p>Membandingkan Inductive Split CP vs Sliding-Window Adaptive CP (menjawab pelanggaran asumsi exchangeability pada data saham) serta log drift ADWIN pada residual prediksi.</p>
               </div>
-              {calibration?.summary?.empirical_coverage_sliding_pct !== undefined && (
-                <Badge kind="lolos" label={`Cakupan sliding CP: ${fmtNum(calibration.summary.empirical_coverage_sliding_pct, 1)}%`} />
-              )}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {calibration?.monitoring?.rolling_coverage_pct !== null && calibration?.monitoring?.rolling_coverage_pct !== undefined && (
+                  <Badge
+                    kind={calibration.monitoring.alarm_status === "degradasi" ? "diblokir" : calibration.monitoring.alarm_status === "waspada" ? "waspada" : "lolos"}
+                    label={`Monitoring OOS: ${fmtNum(calibration.monitoring.rolling_coverage_pct, 1)}% (${calibration.monitoring.alarm_status})`}
+                  />
+                )}
+                {calibration?.summary?.empirical_coverage_sliding_pct !== undefined && (
+                  <Badge kind="lolos" label={`Cakupan sliding CP: ${fmtNum(calibration.summary.empirical_coverage_sliding_pct, 1)}%`} />
+                )}
+              </div>
             </div>
             {calibration && calibration.points.length > 0 ? (
               <>
@@ -890,8 +934,8 @@ export default function App() {
                   </thead>
                   <tbody>
                     {(anomalies?.events ?? []).slice(0, 40).map((ev) => {
-                      const blocked = Math.abs(ev.vol_zscore_20) >= zBlock || ev.iforest_score >= ifBlock;
-                      const warn = !blocked && (Math.abs(ev.vol_zscore_20) >= Math.max(1.2, zBlock - 0.5) || ev.iforest_score >= Math.max(0.35, ifBlock - 0.15));
+                      const blocked = ev.vol_zscore_20 >= zBlock || (ev.vol_zscore_20 > 0 && ev.iforest_score >= ifBlock);
+                      const warn = !blocked && (ev.vol_zscore_20 >= Math.max(1.2, zBlock - 0.5) || (ev.vol_zscore_20 > 0 && ev.iforest_score >= Math.max(0.35, ifBlock - 0.15)));
                       return (
                         <tr key={ev.ticker} className="clickable" onClick={() => { setSelectedTicker(ev.ticker); setView("desk"); }}>
                           <td className="mono" style={{ fontWeight: 700, color: "var(--navy)" }}>{ev.ticker}</td>
@@ -936,10 +980,13 @@ export default function App() {
                     </div>
                     <div className="toolbar-inline">
                       {[
-                        ["xgb_cp_vol", "XGB + CP + Filter", "swatch-solid-navy"],
-                        ["xgb_cp", "XGB + CP", "swatch-solid-bull"],
-                        ["xgb_vol", "XGB + Volume", "swatch-dash-teal"],
-                        ["xgb_only", "XGB Only", "swatch-dash-warn"],
+                        ...(ablation.series.some((p) => p.full_sys !== null && p.full_sys !== undefined)
+                          ? [["full_sys", "V5 Sistem Lengkap", "swatch-solid-navy"]]
+                          : []),
+                        ["xgb_cp_vol", "V4 XGB + CP + Vol", "swatch-dash-teal"],
+                        ["xgb_cp", "V2 XGB + CP", "swatch-solid-bull"],
+                        ["xgb_vol", "V3 XGB + Volume", "swatch-dash-teal"],
+                        ["xgb_only", "V1 XGB Only", "swatch-dash-warn"],
                         ["ihsg_idx", "IHSG", "swatch-dot-slate"],
                       ].map(([k, lbl, sw]) => (
                         <button
@@ -978,12 +1025,14 @@ export default function App() {
                           <th className="num">Sharpe</th>
                           <th className="num">Max DD</th>
                           <th className="num">Win rate</th>
+                          <th className="num">PF</th>
                           <th className="num">Diblokir</th>
+                          <th className="num">Kapasitas</th>
                         </tr>
                       </thead>
                       <tbody>
                         {ablation.metrics.map((m) => (
-                          <tr key={m.variant} className={m.variant === "xgb_cp_vol" ? "row-highlight" : undefined}>
+                          <tr key={m.variant} className={m.variant === "full_sys" || (m.variant === "xgb_cp_vol" && !ablation.metrics.some((x) => x.variant === "full_sys")) ? "row-highlight" : undefined}>
                             <td>{m.label}</td>
                             <td className="num">{m.mae_pct !== null ? `${fmtNum(m.mae_pct, 2)}%` : "—"}</td>
                             <td className="num">{m.rmse_pct !== null ? `${fmtNum(m.rmse_pct, 2)}%` : "—"}</td>
@@ -993,16 +1042,57 @@ export default function App() {
                             <td className="num">{m.mpiw_pct !== null ? `${fmtNum(m.mpiw_pct, 1)}%` : "—"}</td>
                             <td className={`num ${m.total_return_pct >= 0 ? "pos" : "neg"}`}>{fmtSigned(m.total_return_pct, 1)}%</td>
                             <td className={`num ${m.cagr_pct >= 0 ? "pos" : "neg"}`}>{fmtSigned(m.cagr_pct, 1)}%</td>
-                            <td className="num">{fmtNum(m.sharpe_ratio, 2)}</td>
+                            <td className="num">{m.sharpe_ratio !== null && m.sharpe_ratio !== undefined ? fmtNum(m.sharpe_ratio, 2) : "—"}</td>
                             <td className="num neg">{fmtSigned(m.max_drawdown_pct, 1)}%</td>
-                            <td className="num">{fmtNum(m.win_rate_pct, 1)}%</td>
+                            <td className="num">{m.win_rate_pct !== null && m.win_rate_pct !== undefined ? `${fmtNum(m.win_rate_pct, 1)}%` : "—"}</td>
+                            <td className="num">{m.profit_factor !== null && m.profit_factor !== undefined ? fmtNum(m.profit_factor, 2) : "—"}</td>
                             <td className="num">{fmtIdr(m.blocked_trades)}</td>
+                            <td className="num">{fmtIdr(m.capacity_rejected ?? 0)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 </section>
+
+                {ablation.bootstrap && ablation.bootstrap.length > 0 && (
+                  <section className="panel">
+                    <div className="panel-head">
+                      <div>
+                        <h2 className="panel-title">Uji signifikansi Moving Block Bootstrap (block=20H, 2.000 replikasi, Holm–Bonferroni)</h2>
+                        <p className="panel-sub">Menguji selisih return harian antar varian ablation pada tingkat kepercayaan 95%.</p>
+                      </div>
+                    </div>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Perbandingan</th>
+                            <th className="num">Mean diff / hari</th>
+                            <th className="num">CI 95% bawah</th>
+                            <th className="num">CI 95% atas</th>
+                            <th className="num">p-value</th>
+                            <th className="num">p-value Holm</th>
+                            <th>Signifikan</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ablation.bootstrap.map((b) => (
+                            <tr key={b.comparison} className={b.is_primary === 1 ? "row-highlight" : undefined}>
+                              <td>{b.comparison}</td>
+                              <td className={`num ${b.mean_diff_pct >= 0 ? "pos" : "neg"}`}>{fmtSigned(b.mean_diff_pct, 4)}%</td>
+                              <td className="num">{fmtSigned(b.ci_low_pct, 4)}%</td>
+                              <td className="num">{fmtSigned(b.ci_high_pct, 4)}%</td>
+                              <td className="num">{fmtNum(b.p_value, 4)}</td>
+                              <td className="num">{fmtNum(b.p_value_holm, 4)}</td>
+                              <td><Badge kind={b.significant_95 === 1 ? "lolos" : "hold"} label={b.significant_95 === 1 ? "Signifikan" : "Tidak signifikan"} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
 
                 <div className="split-grid">
                   <section className="panel">
@@ -1050,6 +1140,33 @@ export default function App() {
                         </ul>
                       </div>
                       <div><strong>Keterbatasan Data:</strong> Input model hanya mencakup harga/volume dan konteks IHSG dari Yahoo Finance (tanpa berita/sentimen/laporan keuangan intraday).</div>
+                      {ablation.robustness && (
+                        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                          <strong>Uji Ketahanan (Deflated Sharpe Proxy):</strong> Sharpe mentah <span className="mono">{fmtNum(ablation.robustness.raw_sharpe, 2)}</span> → Deflated (n={ablation.robustness.trials_adjusted} varian) <span className="mono">{fmtNum(ablation.robustness.deflated_sharpe_proxy, 2)}</span>.
+                        </div>
+                      )}
+                      {ablation.sensitivity && ablation.sensitivity.length > 0 && (
+                        <div className="table-scroll" style={{ border: "1px solid var(--border)", borderRadius: 4 }}>
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Biaya/slippage RT</th>
+                                <th className="num">Avg net ret/trade</th>
+                                <th className="num">Win rate</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ablation.sensitivity.map((s) => (
+                                <tr key={s.cost_rt_pct}>
+                                  <td className="mono">{fmtNum(s.cost_rt_pct, 2)}%</td>
+                                  <td className={`num ${s.avg_net_ret_pct >= 0 ? "pos" : "neg"}`}>{fmtSigned(s.avg_net_ret_pct, 2)}%</td>
+                                  <td className="num">{fmtNum(s.win_rate_pct, 1)}%</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   </section>
                 </div>
@@ -1060,7 +1177,11 @@ export default function App() {
           </div>
         )}
 
-        {view === "portfolio" && <Portfolio />}
+        {view === "portfolio" && (
+          <ErrorBoundary title="Panel Portofolio gagal dimuat">
+            <Portfolio />
+          </ErrorBoundary>
+        )}
 
         <footer className="context-note">
           <span>{meta?.disclaimer ?? "SinyalBEI — Riset akademis pendukung keputusan saham BEI, bukan saran investasi otomatis."}</span>

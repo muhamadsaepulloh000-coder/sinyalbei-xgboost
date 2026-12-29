@@ -60,7 +60,7 @@ async function checkNoOverflow(page, label) {
     await page.screenshot({ path: path.join(artifactDir, "v2-03-calibration-1440.png"), fullPage: true });
 
     // View 4: Filter Anomali
-    await page.getByRole("button", { name: "Filter Anomali" }).click();
+    await page.getByRole("button", { name: "Filter Anomali", exact: true }).click();
     await page.getByRole("heading", { name: /Deteksi anomali volume/i }).waitFor();
     await page.waitForTimeout(400);
     await checkNoOverflow(page, "Desktop Anomaly");

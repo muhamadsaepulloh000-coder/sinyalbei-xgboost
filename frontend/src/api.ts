@@ -29,6 +29,7 @@ export const api = {
     sector?: string;
     group?: string;
     gate?: string;
+    risk_mode?: string;
     z_block?: number;
     if_block?: number;
   }) => {
@@ -37,12 +38,15 @@ export const api = {
     if (params.sector && params.sector !== "all") q.set("sector", params.sector);
     if (params.group && params.group !== "all") q.set("group", params.group);
     if (params.gate && params.gate !== "all") q.set("gate", params.gate);
+    if (params.risk_mode) q.set("risk_mode", params.risk_mode);
     if (params.z_block !== undefined) q.set("z_block", String(params.z_block));
     if (params.if_block !== undefined) q.set("if_block", String(params.if_block));
     return reqJson<SignalsResponse>(`/api/signals?${q.toString()}`);
   },
-  getStock: (ticker: string, bars = 120) =>
-    reqJson<StockDetailResponse>(`/api/stocks/${encodeURIComponent(ticker)}?bars=${bars}`),
+  getStock: (ticker: string, bars = 160, riskMode = "konservatif", capitalIdr = 100_000_000) =>
+    reqJson<StockDetailResponse>(
+      `/api/stocks/${encodeURIComponent(ticker)}?bars=${bars}&risk_mode=${encodeURIComponent(riskMode)}&capital_idr=${Math.round(capitalIdr)}`
+    ),
   refreshQuote: (ticker: string) =>
     reqJson<QuoteRefreshResponse>(`/api/stocks/${encodeURIComponent(ticker)}/quote`),
   getPortfolio: () => reqJson<PortfolioResponse>("/api/portfolio"),

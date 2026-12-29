@@ -51,6 +51,7 @@ export interface MetaResponse {
     synced_banks: number;
     total_lq45: number;
     total_ohlcv_rows: number;
+    model_artifacts?: number;
     survivorship_audit: SurvivorshipEntry[];
   };
   ihsg: {
@@ -58,6 +59,20 @@ export interface MetaResponse {
     close: number;
     change_pct: number;
   } | null;
+  market_status?: {
+    session: string;
+    label: string;
+    is_open: boolean;
+    wib_time: string;
+  };
+  data?: {
+    source: string;
+    license: string;
+    freshness: string;
+    latest_trade_date?: string | null;
+    stale_minutes?: number | null;
+    freshness_status?: string;
+  };
   latest_run: ModelRun | null;
   task: PipelineTask;
   disclaimer: string;
@@ -81,6 +96,7 @@ export interface SignalItem {
   trading_status: string;
   note: string;
   as_of_date: string;
+  model_as_of_date?: string;
   horizon_days: number;
   spot_price: number;
   prev_close: number;
@@ -109,6 +125,7 @@ export interface SignalItem {
   oos_dir_acc_pct: number | null;
   oos_coverage_pct: number | null;
   adwin_drifts: number;
+  drift_recent?: number;
   shap?: ShapItem[];
 }
 
@@ -154,6 +171,89 @@ export interface AdwinEvent {
   window_len: number;
 }
 
+export interface DecisionDetail {
+  risk_mode: "konservatif" | "moderat" | "agresif";
+  risk_profile: {
+    label: string;
+    max_exposure_pct: number;
+    max_sector_pct: number;
+    max_open_positions: number;
+    risk_per_trade_pct: number;
+    min_avg_value_idr: number;
+  };
+  decision: "buy" | "sell" | "hold" | "no_trade";
+  gate: "lolos" | "waspada" | "diblokir";
+  score: number;
+  score_breakdown: Record<string, number>;
+  size_multiplier: number;
+  sell_subtype: string | null;
+  sell_subtype_label: string | null;
+  layers: {
+    prediction: string;
+    conformal: string;
+    risk_gate: string;
+  };
+  why_not_buy: string | null;
+  invalidation: string;
+  valid_until: string;
+  rationale: string;
+  notification_eligible: boolean;
+  action_levels: {
+    entry_zone_idr: [number, number] | null;
+    stop_loss_idr: number;
+    take_profit_idr: number;
+    rr_ratio: number;
+  };
+  horizon_consensus: { horizon: string; return_pct: number; kind: string }[];
+  model_version: string | null;
+}
+
+export interface MarketContext {
+  available: boolean;
+  spot_price?: number;
+  tick_size?: number;
+  ma20?: number;
+  ma50?: number;
+  ma200?: number;
+  above_ma20?: boolean;
+  above_ma50?: boolean;
+  above_ma200?: boolean;
+  rsi_14?: number;
+  adx_14?: number;
+  atr_14_idr?: number;
+  atr_14_pct?: number;
+  realized_vol_20d_pct?: number;
+  structure?: string;
+  trend_regime?: string;
+  vol_regime?: string;
+  avg_vol_20_lots?: number;
+  avg_value_20_idr?: number;
+  spread_proxy_pct?: number;
+  liquidity_ok?: boolean;
+  ret_5d_pct?: number;
+  ret_20d_pct?: number;
+  rs_vs_ihsg_5d_pct?: number;
+  rs_vs_ihsg_20d_pct?: number;
+  beta_ihsg_60d?: number;
+  corr_ihsg_60d?: number;
+  ihsg_trend?: string;
+  market_wind?: "tailwind" | "headwind" | "netral";
+}
+
+export interface StressTestData {
+  evaluated_lots: number;
+  used_fallback_alloc: boolean;
+  position_value_idr: number;
+  scenarios: {
+    scenario: string;
+    shock_pct: number;
+    target_price: number;
+    pnl_idr: number;
+    portfolio_impact_pct: number;
+    note: string;
+  }[];
+}
+
 export interface StockDetailResponse {
   issuer: {
     ticker: string;
@@ -170,6 +270,20 @@ export interface StockDetailResponse {
     last_close: number | null;
   };
   signal: SignalItem | null;
+  decision_detail?: DecisionDetail | null;
+  market_context?: MarketContext | null;
+  stress_test?: StressTestData | null;
+  fundamentals?: {
+    pe: number | null;
+    pbv: number | null;
+    roe: number | null;
+    nim: number | null;
+    npl: number | null;
+    source: string;
+    fetched_at: string;
+  } | null;
+  events?: { ticker: string; event_type: string; event_date: string; source: string }[];
+  news?: { headline: string; url: string; source: string; published_at: string; sentiment_label?: string }[];
   ohlcv: OhlcvBar[];
   signal_history: SignalHistoryRow[];
   adwin_events: AdwinEvent[];
@@ -191,6 +305,13 @@ export interface CalibrationResponse {
   }[];
   residuals: number[];
   adwin_events: AdwinEvent[];
+  monitoring?: {
+    target_pct: number;
+    rolling_coverage_pct: number | null;
+    calibration_gap_pp: number | null;
+    sample_count: number;
+    alarm_status: "stabil" | "waspada" | "degradasi";
+  };
 }
 
 export interface AnomalyRow {
@@ -227,12 +348,14 @@ export interface AblationMetricRow {
   mpiw_pct: number | null;
   total_return_pct: number;
   cagr_pct: number;
-  sharpe_ratio: number;
+  sharpe_ratio: number | null;
   max_drawdown_pct: number;
-  win_rate_pct: number;
-  avg_trade_ret_pct: number;
+  win_rate_pct: number | null;
+  avg_trade_ret_pct: number | null;
+  profit_factor?: number | null;
   total_trades: number;
   blocked_trades: number;
+  capacity_rejected?: number;
 }
 
 export interface BacktestPoint {
@@ -243,6 +366,20 @@ export interface BacktestPoint {
   xgb_cp: number;
   xgb_vol: number;
   xgb_cp_vol: number;
+  full_sys?: number | null;
+}
+
+export interface BootstrapComparisonRow {
+  comparison: string;
+  is_primary: number;
+  mean_diff_pct: number;
+  ci_low_pct: number;
+  ci_high_pct: number;
+  p_value: number;
+  p_value_holm: number;
+  significant_95: number;
+  n_days: number;
+  n_reps: number;
 }
 
 export interface BacktestTrade {
@@ -263,6 +400,19 @@ export interface AblationResponse {
   metrics: AblationMetricRow[];
   series: BacktestPoint[];
   trades: BacktestTrade[];
+  bootstrap?: BootstrapComparisonRow[];
+  sensitivity?: {
+    cost_rt_pct: number;
+    avg_net_ret_pct: number;
+    win_rate_pct: number;
+    sample_trades: number;
+  }[];
+  robustness?: {
+    raw_sharpe: number;
+    deflated_sharpe_proxy: number;
+    trials_adjusted: number;
+    oos_observations: number;
+  };
 }
 
 export interface PositionSizeResult {

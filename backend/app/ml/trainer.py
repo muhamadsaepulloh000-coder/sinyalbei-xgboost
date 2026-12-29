@@ -1,17 +1,17 @@
-"""Real ML Engine for SinyalBEI:
-1. XGBoost Regressor (regularized, causal features, native TreeSHAP via pred_contribs=True)
-2. Conformal Prediction: Inductive Split CP + Sliding-Window Adaptive CP (mitigates exchangeability violation)
-3. Volume Anomaly Detection: Rolling Z-Score (> mean + k*sigma) + Isolation Forest
-4. ADWIN (ADaptive WINdowing) Concept Drift Detection on prediction residuals
-5. Strict Walk-Forward Validation + 5-Variant Ablation Study (Naive, XGB Only, XGB+CP, XGB+Vol, XGB+CP+Vol)
+"""Real ML Engine for SinyalBEI (aligned with Proposal Bab 3.3.7–3.4.1):
+1. XGBoost Regressor (Tabel 3.8: n_estimators=500, lr=0.05, max_depth=5, tree_method=hist, early stopping, TreeSHAP)
+2. Conformal Prediction: Inductive Split CP + Sliding-Window Adaptive CP (delayed residual release s + h <= t)
+3. Volume Anomaly Detection: One-directional Rolling Z-Score + Isolation Forest (log_volume, vol_ratio_ma20, vol_zscore_20)
+4. ADWIN (delta=0.002) Concept Drift Detection with 20-trading-day Waspada persistence (drift_recent)
+5. Strict Walk-Forward Validation + 6-Variant Ablation Study (V0 Naive .. V5 Full System) + Moving Block Bootstrap
 """
 
 from __future__ import annotations
 
 import json
-import math
+from collections import deque
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Callable, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -31,32 +31,37 @@ from ..core.config import (
 )
 from ..data.repository import get_conn, get_ohlcv_df_rows
 from .features import FEATURE_COLUMNS, FEATURE_LABELS, build_causal_features, split_feature_rows
+from ..domain.decision_engine import evaluate_bab3_decision
 from ..domain.idx_rules import round_to_tick
 from ..domain.universe import IHSG_SYMBOL
 
-from ..backtest.engine import BacktestConfig, _compute_portfolio_curve, apply_realistic_cost_pct
+from ..backtest.bootstrap import evaluate_ablation_bootstrap
+from ..backtest.engine import simulate_bab3_portfolio
 from ..backtest.metrics import _classification_metrics
-from .anomaly import _classify_anomaly
+from .anomaly import _classify_anomaly, iforest_anomaly_scores, scalar_if_score
 from .conformal import _conformal_quantile
 from .drift import ADWINDetector
 from .registry import ModelRegistry
 
 
-def _build_xgb_model(seed: int = 42) -> xgb.XGBRegressor:
-    return xgb.XGBRegressor(
-        n_estimators=180,
-        max_depth=4,
-        learning_rate=0.045,
-        subsample=0.82,
-        colsample_bytree=0.78,
-        min_child_weight=14,
-        reg_lambda=4.0,
-        reg_alpha=0.4,
+def _build_xgb_model(seed: int = 42, early_stopping_rounds: Optional[int] = None) -> xgb.XGBRegressor:
+    kwargs: Dict = dict(
+        n_estimators=500,
+        max_depth=5,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        min_child_weight=5,
+        reg_lambda=1.0,
         objective="reg:squarederror",
+        tree_method="hist",
         random_state=seed,
         n_jobs=2,
         verbosity=0,
     )
+    if early_stopping_rounds is not None:
+        kwargs["early_stopping_rounds"] = early_stopping_rounds
+    return xgb.XGBRegressor(**kwargs)
 
 
 def _compute_treeshap(
@@ -209,22 +214,11 @@ def run_walk_forward_pipeline(
     all_oos_covered_sliding: List[int] = []
     all_oos_covered_split: List[int] = []
 
-    # Per-date trade buckets by ablation variant (realistic costs via apply_realistic_cost_pct)
-    variant_trades: Dict[str, Dict[str, List[float]]] = {
-        "naive": {},
-        "xgb_only": {},
-        "xgb_cp": {},
-        "xgb_vol": {},
-        "xgb_cp_vol": {},
-    }
-    variant_preds: Dict[str, Tuple[List[float], List[float]]] = {
-        "naive": ([], []),
-        "xgb_only": ([], []),
-        "xgb_cp": ([], []),
-        "xgb_vol": ([], []),
-        "xgb_cp_vol": ([], []),
-    }
-    variant_blocked = {"naive": 0, "xgb_only": 0, "xgb_cp": 0, "xgb_vol": 0, "xgb_cp_vol": 0}
+    # Per-date candidate signal buckets by ablation variant (Bab 3 Tabel 3.9 & 3.27)
+    variant_keys = ["naive", "xgb_only", "xgb_cp", "xgb_vol", "xgb_cp_vol", "full_sys"]
+    variant_signals: Dict[str, Dict[str, List[Dict]]] = {v: {} for v in variant_keys}
+    variant_preds: Dict[str, Tuple[List[float], List[float]]] = {v: ([], []) for v in variant_keys}
+    variant_blocked: Dict[str, int] = {v: 0 for v in variant_keys}
     sample_trades: List[Dict] = []
 
     signals_to_save: List[tuple] = []
@@ -240,7 +234,8 @@ def run_walk_forward_pipeline(
     cal_hits_sliding = {a: [] for a in alpha_grid}
     cal_widths = {a: [] for a in alpha_grid}
 
-    anom_cols = ["vol_ratio_ma20", "vol_zscore_20", "intraday_range_pct", "abs_ret_1d"]
+    # Bab 3.3.9 Tabel 3.8: Isolation Forest uses log_volume, vol_ratio_ma20, vol_zscore_20
+    anom_cols = ["log_volume", "vol_ratio_ma20", "vol_zscore_20"]
 
     for idx_i, iss in enumerate(issuers):
         ticker = iss["ticker"]
@@ -257,14 +252,19 @@ def run_walk_forward_pipeline(
 
             df_raw = pd.DataFrame(raw_rows)
             feat_df = build_causal_features(df_raw, ihsg_df, horizon=horizon)
+            # Align vol_next for Bab 3 simulator suspension check (volume at t+1)
+            feat_df["vol_next"] = feat_df["volume"].astype(float).shift(-1)
+            feat_df["close_exit"] = feat_df["close_price"].astype(float).shift(-horizon)
             labeled, latest_row = split_feature_rows(feat_df)
+            # Prefer executable Open_{t+1} -> Close_{t+h} target per Bab 3.3.8
+            y_col = "target_ret_o2c" if "target_ret_o2c" in labeled.columns else "target_ret"
+            labeled = labeled.replace([np.inf, -np.inf], np.nan).dropna(subset=[y_col]).copy()
+            if "is_corp_action_jump" in labeled.columns:
+                labeled = labeled[labeled["is_corp_action_jump"] == 0].copy()
+            labeled = labeled.reset_index(drop=True)
             if len(labeled) < 180 or latest_row.empty:
                 failed += 1
                 continue
-
-            # Fit anomaly Isolation Forest strictly on past expanding/training data only (per window inside loop below)
-            labeled["abs_ret_1d"] = labeled["ret_1d"].abs()
-            latest_row["abs_ret_1d"] = latest_row["ret_1d"].abs()
 
             eff_train = min(train_window, max(120, int(len(labeled) * 0.55)))
             eff_cal = min(cp_window, max(60, int(len(labeled) * 0.20)))
@@ -283,8 +283,10 @@ def run_walk_forward_pipeline(
             oos_drifts: List[int] = []
 
             residual_buffer: List[float] = []
+            pending_residuals: Deque[Tuple[int, float, str]] = deque()
             static_split_q: Dict[float, float] = {}
-            adwin = ADWINDetector(delta=0.015, max_window=150, min_subwindow=14)
+            adwin = ADWINDetector(delta=0.002, max_window=eff_cal, min_subwindow=14)
+            last_drift_idx: Optional[int] = None
 
             cur_model = None
             cur_if = None
@@ -297,12 +299,12 @@ def run_walk_forward_pipeline(
                 m_init = _build_xgb_model(seed=42 + idx_i)
                 m_init.fit(
                     labeled.loc[: init_tr_end - 1, FEATURE_COLUMNS],
-                    labeled.loc[: init_tr_end - 1, "target_ret"],
+                    labeled.loc[: init_tr_end - 1, y_col],
                 )
                 cal_slice = labeled.iloc[init_cal_start:start_oos]
                 if not cal_slice.empty:
                     p_cal = m_init.predict(cal_slice[FEATURE_COLUMNS])
-                    r_cal = np.abs(cal_slice["target_ret"].to_numpy() - p_cal)
+                    r_cal = np.abs(cal_slice[y_col].to_numpy() - p_cal)
                     residual_buffer = [float(x) for x in r_cal]
                     for a in alpha_grid:
                         static_split_q[a] = _conformal_quantile(r_cal, a)
@@ -311,39 +313,76 @@ def run_walk_forward_pipeline(
                 for a in alpha_grid:
                     static_split_q[a] = 5.0
 
-            # Walk forward in chunks of DEFAULT_RETRAIN_STEP (fast & zero leakage)
+            # Walk forward in chunks of DEFAULT_RETRAIN_STEP (strictly causal: residual enters only when s + h <= t)
             t = start_oos
             while t < len(labeled):
                 block_end = min(len(labeled), t + DEFAULT_RETRAIN_STEP)
-                # Train strictly on past rows whose target_date is BEFORE index t (subtract horizon to eliminate target overlap!)
+                # Train strictly on past rows whose target_date is BEFORE index t (subtract horizon to eliminate overlap!)
                 strict_end = max(60, t - horizon)
                 train_start = max(0, strict_end - eff_train)
 
                 if cur_model is None or (t - last_train_end) >= DEFAULT_RETRAIN_STEP:
-                    cur_model = _build_xgb_model(seed=42 + idx_i)
                     tr_slice = labeled.iloc[train_start:strict_end]
-                    cur_model.fit(tr_slice[FEATURE_COLUMNS], tr_slice["target_ret"])
+                    if len(tr_slice) >= 120:
+                        val_cut = max(60, int(len(tr_slice) * 0.85))
+                        cur_model = _build_xgb_model(seed=42 + idx_i, early_stopping_rounds=50)
+                        cur_model.fit(
+                            tr_slice.iloc[:val_cut][FEATURE_COLUMNS],
+                            tr_slice.iloc[:val_cut][y_col],
+                            eval_set=[(tr_slice.iloc[val_cut:][FEATURE_COLUMNS], tr_slice.iloc[val_cut:][y_col])],
+                            verbose=False,
+                        )
+                    else:
+                        cur_model = _build_xgb_model(seed=42 + idx_i)
+                        cur_model.fit(tr_slice[FEATURE_COLUMNS], tr_slice[y_col])
 
-                    # Isolation Forest fit strictly on past training data
+                    # Isolation Forest fit strictly on past training data (Tabel 3.8)
                     cur_if = IsolationForest(
-                        n_estimators=90, contamination=0.06, random_state=42 + idx_i
+                        n_estimators=100,
+                        max_samples=min(256, len(tr_slice)),
+                        contamination=0.05,
+                        random_state=42 + idx_i,
                     )
                     cur_if.fit(tr_slice[anom_cols].fillna(0.0).to_numpy())
                     last_train_end = t
 
                 blk = labeled.iloc[t:block_end]
                 preds_blk = cur_model.predict(blk[FEATURE_COLUMNS])
-                if_raw = -cur_if.decision_function(blk[anom_cols].fillna(0.0).to_numpy())
-                # Squash decision score smoothly into [0, 1]
-                if_scores = 1.0 / (1.0 + np.exp(-3.5 * if_raw))
+                if_scores = iforest_anomaly_scores(
+                    cur_if.decision_function(blk[anom_cols].fillna(0.0).to_numpy())
+                )
 
                 for j in range(len(blk)):
+                    cur_idx = t + j
                     row = blk.iloc[j]
                     dt = str(row["trade_date"])
-                    y_true = float(row["target_ret"])
+
+                    # Release matured residuals strictly when s + horizon <= cur_idx (zero leakage!)
+                    while pending_residuals and (pending_residuals[0][0] + horizon) <= cur_idx:
+                        matured_idx, matured_err, matured_dt = pending_residuals.popleft()
+                        residual_buffer.append(matured_err)
+                        if len(residual_buffer) > eff_cal:
+                            residual_buffer.pop(0)
+                        drift_evt = adwin.update(matured_err)
+                        if drift_evt:
+                            last_drift_idx = cur_idx
+                            adwin_to_save.append(
+                                (
+                                    run_id,
+                                    ticker,
+                                    matured_dt,
+                                    drift_evt["old_mean"],
+                                    drift_evt["new_mean"],
+                                    drift_evt["window_len"],
+                                )
+                            )
+
+                    y_true = float(row[y_col])
                     y_pred = float(preds_blk[j])
                     z_v = float(row["vol_zscore_20"])
                     if_v = float(if_scores[j])
+                    drift_recent_now = last_drift_idx is not None and (cur_idx - last_drift_idx) <= 20
+                    drift_flag = 1 if drift_recent_now else 0
 
                     buf_arr = np.asarray(
                         residual_buffer[-eff_cal:] if residual_buffer else [5.0], dtype=float
@@ -354,7 +393,6 @@ def run_walk_forward_pipeline(
 
                     lo = y_pred - q_use
                     hi = y_pred + q_use
-                    covered = int(lo <= y_true <= hi)
                     abs_err = abs(y_true - y_pred)
 
                     # Calibration curve tracking
@@ -367,25 +405,8 @@ def run_walk_forward_pipeline(
                         )
                         cal_widths[a].append(2.0 * qa_ad)
 
-                    # ADWIN drift check on residual stream
-                    drift_evt = adwin.update(abs_err)
-                    drift_flag = 1 if drift_evt else 0
-                    if drift_evt:
-                        adwin_to_save.append(
-                            (
-                                run_id,
-                                ticker,
-                                dt,
-                                drift_evt["old_mean"],
-                                drift_evt["new_mean"],
-                                drift_evt["window_len"],
-                            )
-                        )
-
-                    # Append residual strictly AFTER prediction (no leakage!)
-                    residual_buffer.append(abs_err)
-                    if len(residual_buffer) > eff_cal:
-                        residual_buffer.pop(0)
+                    # Queue residual for delayed release after horizon h closes
+                    pending_residuals.append((cur_idx, abs_err, dt))
 
                     oos_dates.append(dt)
                     oos_preds.append(y_pred)
@@ -408,108 +429,148 @@ def run_walk_forward_pipeline(
                     )
                     all_oos_dates_set.add(dt)
 
-                    # Ablation trading rules (realistic causal costs: fee + slippage + half-spread)
-                    net_r = apply_realistic_cost_pct(y_true, BacktestConfig())
-                    is_anom = abs(z_v) >= z_block or if_v >= if_block
-                    cp_ok = (hi - lo) <= (14.0 if horizon <= 5 else 19.0) and lo >= -5.5
+                    # Bab 3.3.9 Tabel 3.9: 6-variant ablation candidates for portfolio simulator
+                    open_next_v = float(row["open_next"]) if pd.notna(row.get("open_next")) else float(row["close_price"])
+                    close_sig_v = float(row["close_price"])
+                    close_exit_v = float(row["close_exit"]) if pd.notna(row.get("close_exit")) else close_sig_v * (1.0 + y_true / 100.0)
+                    vol_next_v = float(row["vol_next"]) if pd.notna(row.get("vol_next")) else float(row["volume"])
+                    exit_dt_v = str(row["target_date"])
 
-                    # Variant 1: Naive (predict 0 / HOLD)
+                    is_anom_block = z_v >= z_block or (z_v > 0.0 and if_v >= if_block)
+                    cp_ok_bab3 = lo >= -1.5  # Tabel 3.9: V2 adds cp_lower threshold without width filter
+
+                    base_cand = {
+                        "ticker": ticker,
+                        "pred_return_pct": y_pred,
+                        "open_next": open_next_v,
+                        "close_exit": close_exit_v,
+                        "close_signal": close_sig_v,
+                        "vol_next": vol_next_v,
+                        "exit_date": exit_dt_v,
+                    }
+
+                    # V0: Naive (predict 0 / never buys)
                     variant_preds["naive"][0].append(y_true)
                     variant_preds["naive"][1].append(0.0)
 
-                    # Variant 2: XGBoost Only (buy when pred > 1.2%)
+                    # V1: XGBoost Only
                     if y_pred >= 1.2:
-                        variant_trades["xgb_only"].setdefault(dt, []).append(net_r)
+                        variant_signals["xgb_only"].setdefault(dt, []).append({**base_cand, "size_multiplier": 1.0, "allowed": True})
                         variant_preds["xgb_only"][0].append(y_true)
                         variant_preds["xgb_only"][1].append(y_pred)
 
-                    # Variant 3: XGBoost + CP (filter out wide/risky intervals)
+                    # V2: XGBoost + CP (no width filter, no volume filter)
                     if y_pred >= 1.2:
-                        if cp_ok:
-                            variant_trades["xgb_cp"].setdefault(dt, []).append(net_r)
+                        if cp_ok_bab3:
+                            variant_signals["xgb_cp"].setdefault(dt, []).append({**base_cand, "size_multiplier": 1.0, "allowed": True})
                             variant_preds["xgb_cp"][0].append(y_true)
                             variant_preds["xgb_cp"][1].append(y_pred)
                         else:
                             variant_blocked["xgb_cp"] += 1
 
-                    # Variant 4: XGBoost + Volume Anomaly Filter (no CP)
+                    # V3: XGBoost + Volume Anomaly Filter (no CP)
                     if y_pred >= 1.2:
-                        if not is_anom:
-                            variant_trades["xgb_vol"].setdefault(dt, []).append(net_r)
+                        if not is_anom_block:
+                            variant_signals["xgb_vol"].setdefault(dt, []).append({**base_cand, "size_multiplier": 1.0, "allowed": True})
                             variant_preds["xgb_vol"][0].append(y_true)
                             variant_preds["xgb_vol"][1].append(y_pred)
                         else:
                             variant_blocked["xgb_vol"] += 1
 
-                    # Variant 5: Complete System (XGBoost + CP + Volume Filter)
+                    # V4: XGBoost + CP + Volume Filter (no issuer status, no ADWIN, no 50% multiplier)
                     if y_pred >= 1.2:
-                        if cp_ok and not is_anom:
-                            variant_trades["xgb_cp_vol"].setdefault(dt, []).append(net_r)
+                        if cp_ok_bab3 and not is_anom_block:
+                            variant_signals["xgb_cp_vol"].setdefault(dt, []).append({**base_cand, "size_multiplier": 1.0, "allowed": True})
                             variant_preds["xgb_cp_vol"][0].append(y_true)
                             variant_preds["xgb_cp_vol"][1].append(y_pred)
-                            if len(sample_trades) < 60 and j == 0:
-                                sample_trades.append(
-                                    {
-                                        "ticker": ticker,
-                                        "entry_date": dt,
-                                        "exit_date": str(row["target_date"]),
-                                        "entry_price": round(float(row["close_price"]), 2),
-                                        "exit_price": round(
-                                            float(row["close_price"]) * (1.0 + y_true / 100.0), 2
-                                        ),
-                                        "gross_ret_pct": round(y_true, 2),
-                                        "net_ret_pct": round(net_r, 2),
-                                        "exit_reason": "Target tercapai"
-                                        if net_r >= 1.0
-                                        else (
-                                            "Stop loss CP"
-                                            if net_r <= -2.0
-                                            else f"Time-stop H+{horizon}"
-                                        ),
-                                        "vol_zscore": round(z_v, 2),
-                                    }
-                                )
                         else:
                             variant_blocked["xgb_cp_vol"] += 1
-                            if is_anom and len(sample_trades) < 60 and j == 0:
-                                sample_trades.append(
-                                    {
-                                        "ticker": ticker,
-                                        "entry_date": dt,
-                                        "exit_date": dt,
-                                        "entry_price": round(float(row["close_price"]), 2),
-                                        "exit_price": round(float(row["close_price"]), 2),
-                                        "gross_ret_pct": 0.0,
-                                        "net_ret_pct": 0.0,
-                                        "exit_reason": "Batal anomali",
-                                        "vol_zscore": round(z_v, 2),
-                                    }
-                                )
+
+                    # V5: Full System (CP + Volume + issuer status + ADWIN drift_recent Waspada + 50% sizing)
+                    dec_v5 = evaluate_bab3_decision(
+                        trading_status=iss["trading_status"],
+                        z_score=z_v,
+                        if_score=if_v,
+                        pred_return_pct=y_pred,
+                        cp_lower_pct=lo,
+                        drift_recent=drift_recent_now,
+                        z_warn=z_warn,
+                        z_block=z_block,
+                        if_warn=if_warn,
+                        if_block=if_block,
+                    )
+                    if dec_v5["decision"] == "buy":
+                        variant_signals["full_sys"].setdefault(dt, []).append({**base_cand, "size_multiplier": dec_v5["size_multiplier"], "allowed": True})
+                        variant_preds["full_sys"][0].append(y_true)
+                        variant_preds["full_sys"][1].append(y_pred)
+                        if len(sample_trades) < 60 and j == 0:
+                            net_sample = ((close_exit_v * (1.0 - 0.0010) * (1.0 - 0.0025)) / (open_next_v * (1.0 + 0.0010) * (1.0 + 0.0015)) - 1.0) * 100.0 if open_next_v > 0 else 0.0
+                            sample_trades.append(
+                                {
+                                    "ticker": ticker,
+                                    "entry_date": dt,
+                                    "exit_date": exit_dt_v,
+                                    "entry_price": round(open_next_v, 2),
+                                    "exit_price": round(close_exit_v, 2),
+                                    "gross_ret_pct": round(y_true, 2),
+                                    "net_ret_pct": round(net_sample, 2),
+                                    "exit_reason": "Target tercapai"
+                                    if net_sample >= 1.0
+                                    else ("Stop loss CP" if net_sample <= -2.0 else f"Time-stop H+{horizon}"),
+                                    "vol_zscore": round(z_v, 2),
+                                }
+                            )
+                    elif y_pred >= 1.2:
+                        variant_blocked["full_sys"] += 1
+                        if is_anom_block and len(sample_trades) < 60 and j == 0:
+                            sample_trades.append(
+                                {
+                                    "ticker": ticker,
+                                    "entry_date": dt,
+                                    "exit_date": dt,
+                                    "entry_price": round(close_sig_v, 2),
+                                    "exit_price": round(close_sig_v, 2),
+                                    "gross_ret_pct": 0.0,
+                                    "net_ret_pct": 0.0,
+                                    "exit_reason": "Batal anomali",
+                                    "vol_zscore": round(z_v, 2),
+                                }
+                            )
 
                 t = block_end
 
             # Final model fitted on ALL labeled historical rows strictly before latest live row!
             final_train_slice = labeled.iloc[max(0, len(labeled) - eff_train) :]
-            final_model = _build_xgb_model(seed=42 + idx_i)
-            final_model.fit(final_train_slice[FEATURE_COLUMNS], final_train_slice["target_ret"])
+            if len(final_train_slice) >= 120:
+                val_cut = max(60, int(len(final_train_slice) * 0.85))
+                final_model = _build_xgb_model(seed=42 + idx_i, early_stopping_rounds=50)
+                final_model.fit(
+                    final_train_slice.iloc[:val_cut][FEATURE_COLUMNS],
+                    final_train_slice.iloc[:val_cut][y_col],
+                    eval_set=[(final_train_slice.iloc[val_cut:][FEATURE_COLUMNS], final_train_slice.iloc[val_cut:][y_col])],
+                    verbose=False,
+                )
+            else:
+                final_model = _build_xgb_model(seed=42 + idx_i)
+                final_model.fit(final_train_slice[FEATURE_COLUMNS], final_train_slice[y_col])
             final_if = IsolationForest(
-                n_estimators=100, contamination=0.06, random_state=42 + idx_i
+                n_estimators=100,
+                max_samples=min(256, len(final_train_slice)),
+                contamination=0.05,
+                random_state=42 + idx_i,
             )
             final_if.fit(final_train_slice[anom_cols].fillna(0.0).to_numpy())
 
             x_latest = latest_row[FEATURE_COLUMNS]
             pred_live = float(final_model.predict(x_latest)[0])
-            if_raw_live = float(
-                -final_if.decision_function(latest_row[anom_cols].fillna(0.0).to_numpy())[0]
+            if_score_live = scalar_if_score(
+                float(final_if.decision_function(latest_row[anom_cols].fillna(0.0).to_numpy())[0])
             )
-            if_score_live = float(1.0 / (1.0 + math.exp(-3.5 * if_raw_live)))
 
             q_arr = np.asarray(
                 residual_buffer[-eff_cal:] if residual_buffer else [5.0], dtype=float
             )
-            q_live = _conformal_quantile(q_arr, alpha if cp_method == "sliding_cp" else alpha)
-            if cp_method != "sliding_cp":
-                q_live = static_split_q[alpha]
+            q_live = _conformal_quantile(q_arr, alpha) if cp_method == "sliding_cp" else static_split_q[alpha]
 
             cp_lo_pct = pred_live - q_live
             cp_hi_pct = pred_live + q_live
@@ -522,20 +583,44 @@ def run_walk_forward_pipeline(
             vr_live = float(latest_row.iloc[0]["vol_ratio_ma20"])
             as_of_date = str(latest_row.iloc[0]["trade_date"])
 
+            drift_recent_live = 1 if (last_drift_idx is not None and (len(labeled) - last_drift_idx) <= 20) else 0
             gate_raw, anom_type, anom_note = _classify_anomaly(
                 z_live, if_score_live, chg_pct, z_warn, z_block, if_warn, if_block
             )
-            gate_final, decision, dec_label, mult, rationale = _decide_signal(
-                pred_live,
-                cp_lo_pct,
-                cp_hi_pct,
-                gate_raw,
-                iss["trading_status"],
-                horizon,
-                z_live,
-                if_score_live,
-                anom_note,
+            dec_live = evaluate_bab3_decision(
+                trading_status=iss["trading_status"],
+                z_score=z_live,
+                if_score=if_score_live,
+                pred_return_pct=pred_live,
+                cp_lower_pct=cp_lo_pct,
+                drift_recent=bool(drift_recent_live),
+                z_warn=z_warn,
+                z_block=z_block,
+                if_warn=if_warn,
+                if_block=if_block,
             )
+            gate_final = dec_live["gate"]
+            decision = dec_live["decision"]
+            dec_label = dec_live["label"]
+            mult = dec_live["size_multiplier"]
+            rationale_parts = []
+            if iss["trading_status"] != "aktif":
+                rationale_parts.append(f"Emiten berstatus {iss['trading_status']}; sinyal dikunci.")
+            elif gate_raw == "diblokir":
+                rationale_parts.append(anom_note)
+            elif decision == "buy":
+                rationale_parts.append(
+                    f"Prediksi {pred_live:+.2f}% dan CP bawah {cp_lo_pct:+.2f}% memenuhi ambang Bab 3."
+                )
+            elif decision == "sell":
+                rationale_parts.append(f"Prediksi negatif tajam ({pred_live:+.2f}% <= -3,0%).")
+            else:
+                rationale_parts.append(
+                    f"Prediksi {pred_live:+.2f}% / CP bawah {cp_lo_pct:+.2f}% belum memenuhi ambang beli."
+                )
+            if drift_recent_live and gate_final == "waspada":
+                rationale_parts.append("Drift ADWIN terdeteksi dalam 20 hari perdagangan terakhir (Waspada).")
+            rationale = " ".join(rationale_parts)
 
             pred_price = round_to_tick(spot * (1.0 + pred_live / 100.0))
             cp_lo_price = round_to_tick(spot * (1.0 + cp_lo_pct / 100.0), "floor")
@@ -620,18 +705,20 @@ def run_walk_forward_pipeline(
                     round(oos_dir, 1),
                     round(oos_cov, 1),
                     adwin.drift_count,
+                    drift_recent_live,
                 )
             )
 
             # Store last 12 OOS dates for ticker signal history table
             for k in range(max(0, len(oos_dates) - 12), len(oos_dates)):
+                is_blk_h = oos_z[k] >= z_block or (oos_z[k] > 0.0 and oos_if[k] >= if_block)
                 dec_h = (
                     "NO TRADE"
-                    if (abs(oos_z[k]) >= z_block or oos_if[k] >= if_block)
+                    if is_blk_h
                     else (
                         "BUY"
                         if oos_preds[k] >= 1.2
-                        else ("SELL" if oos_preds[k] <= -1.2 else "HOLD")
+                        else ("SELL" if oos_preds[k] <= -3.0 else "HOLD")
                     )
                 )
                 close_k = float(
@@ -682,22 +769,44 @@ def run_walk_forward_pipeline(
     mpiw_slide = float(np.mean(all_oos_width_sliding)) if all_oos_width_sliding else 0.0
 
     variant_labels = {
-        "naive": "Naïve (random walk / HOLD)",
-        "xgb_only": "XGBoost Only",
-        "xgb_cp": "XGBoost + Conformal Prediction",
-        "xgb_vol": "XGBoost + Filter Anomali Volume",
-        "xgb_cp_vol": "XGBoost + CP + Filter Anomali (Lengkap)",
+        "naive": "V0 · Naïve (HOLD / prediksi 0)",
+        "xgb_only": "V1 · XGBoost Only",
+        "xgb_cp": "V2 · XGBoost + Conformal Prediction",
+        "xgb_vol": "V3 · XGBoost + Filter Anomali Volume",
+        "xgb_cp_vol": "V4 · XGBoost + CP + Filter Anomali",
+        "full_sys": "V5 · Sistem Lengkap (CP + Vol + Status + ADWIN)",
     }
 
-    for v in ["naive", "xgb_only", "xgb_cp", "xgb_vol", "xgb_cp_vol"]:
-        c_vals, stats = _compute_portfolio_curve(variant_trades[v], sorted_dates)
-        curves[v] = c_vals
+    for v in variant_keys:
         if v == "naive":
+            c_vals = [100.0] * len(sorted_dates)
+            stats = {
+                "total_return_pct": 0.0,
+                "cagr_pct": 0.0,
+                "sharpe_ratio": None,
+                "max_drawdown_pct": 0.0,
+                "win_rate_pct": None,
+                "avg_trade_ret_pct": None,
+                "profit_factor": None,
+                "total_trades": 0,
+                "blocked_trades": 0,
+                "capacity_rejected": 0,
+            }
             mae = float(np.mean(np.abs(yt_all))) if len(yt_all) else 0.0
             rmse = float(np.sqrt(np.mean(yt_all**2))) if len(yt_all) else 0.0
             cm = {"dir_acc": 50.0, "precision": 0.0, "recall": 0.0, "f1": 0.0}
             picp, mpiw = None, None
         else:
+            c_vals, stats = simulate_bab3_portfolio(
+                variant_signals[v],
+                sorted_dates,
+                max_positions=10,
+                position_weight=0.10,
+                buy_fee=0.0015,
+                sell_fee=0.0025,
+                slippage=0.0010,
+                max_open_jump_ratio=1.20,
+            )
             vy, vp = variant_preds[v]
             cm = (
                 _classification_metrics(np.asarray(vy), np.asarray(vp))
@@ -705,9 +814,10 @@ def run_walk_forward_pipeline(
                 else {"dir_acc": 0.0, "precision": 0.0, "recall": 0.0, "f1": 0.0}
             )
             mae, rmse = base_mae, base_rmse
-            picp = picp_slide if v in ("xgb_cp", "xgb_cp_vol") else None
-            mpiw = mpiw_slide if v in ("xgb_cp", "xgb_cp_vol") else None
+            picp = picp_slide if v in ("xgb_cp", "xgb_cp_vol", "full_sys") else None
+            mpiw = mpiw_slide if v in ("xgb_cp", "xgb_cp_vol", "full_sys") else None
 
+        curves[v] = c_vals
         ablation_rows.append(
             (
                 run_id,
@@ -729,11 +839,42 @@ def run_walk_forward_pipeline(
                 stats["win_rate_pct"],
                 stats["avg_trade_ret_pct"],
                 stats["total_trades"],
-                variant_blocked[v],
+                variant_blocked[v] + stats["blocked_trades"],
+                stats["profit_factor"],
+                stats["capacity_rejected"],
             )
         )
 
-    # Build backtest series rows (downsample if > 260 points? Keep every 2nd if huge so API stays crisp)
+    # Moving Block Bootstrap (block=20, reps=2000, Holm-Bonferroni over 5 paired comparisons)
+    bootstrap_results = evaluate_ablation_bootstrap(
+        {
+            "v1_xgb_only": curves["xgb_only"],
+            "v2_xgb_cp": curves["xgb_cp"],
+            "v3_xgb_vol": curves["xgb_vol"],
+            "v4_xgb_cp_vol": curves["xgb_cp_vol"],
+            "v5_full_sys": curves["full_sys"],
+        },
+        block_size=20,
+        n_reps=2000,
+    )
+    bootstrap_rows = [
+        (
+            run_id,
+            b["comparison"],
+            1 if b["is_primary"] else 0,
+            b["mean_diff_pct"],
+            b["ci_low_pct"],
+            b["ci_high_pct"],
+            b["p_value"],
+            b["p_value_holm"],
+            1 if b["significant_95"] else 0,
+            b["n_days"],
+            b["n_reps"],
+        )
+        for b in bootstrap_results
+    ]
+
+    # Build backtest series rows including V5 full_sys
     series_rows: List[tuple] = []
     last_ihsg = 100.0
     for i, dt in enumerate(sorted_dates):
@@ -749,6 +890,7 @@ def run_walk_forward_pipeline(
                 curves["xgb_cp"][i],
                 curves["xgb_vol"][i],
                 curves["xgb_cp_vol"][i],
+                curves["full_sys"][i],
             )
         )
 
@@ -796,8 +938,15 @@ def run_walk_forward_pipeline(
     with get_conn() as conn:
         conn.executemany(
             """
-            INSERT OR REPLACE INTO signals VALUES (
-                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+            INSERT OR REPLACE INTO signals (
+                run_id, ticker, as_of_date, horizon_days, spot_price, prev_close, change_pct,
+                pred_return_pct, pred_price, cp_lower_pct, cp_upper_pct, cp_lower_price,
+                cp_upper_price, cp_width_pct, q_hat_pct, vol_ratio_ma20, vol_zscore_20,
+                iforest_score, anomaly_type, gate_status, decision, decision_label,
+                size_multiplier, reward_to_risk, rationale, shap_json, oos_mae_pct,
+                oos_rmse_pct, oos_dir_acc_pct, oos_coverage_pct, adwin_drifts, drift_recent
+            ) VALUES (
+                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
             )
             """,
             signals_to_save,
@@ -807,12 +956,33 @@ def run_walk_forward_pipeline(
             history_to_save,
         )
         conn.executemany(
-            "INSERT OR REPLACE INTO ablation_metrics VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            """
+            INSERT OR REPLACE INTO ablation_metrics (
+                run_id, scope, variant, label, mae_pct, rmse_pct, dir_acc_pct,
+                precision_pct, recall_pct, f1_pct, picp_pct, mpiw_pct,
+                total_return_pct, cagr_pct, sharpe_ratio, max_drawdown_pct,
+                win_rate_pct, avg_trade_ret_pct, total_trades, blocked_trades,
+                profit_factor, capacity_rejected
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
             ablation_rows,
         )
         conn.executemany(
-            "INSERT OR REPLACE INTO backtest_series VALUES (?,?,?,?,?,?,?,?)",
+            """
+            INSERT OR REPLACE INTO backtest_series (
+                run_id, trade_date, ihsg_idx, naive_idx, xgb_only, xgb_cp, xgb_vol, xgb_cp_vol, full_sys
+            ) VALUES (?,?,?,?,?,?,?,?,?)
+            """,
             series_rows,
+        )
+        conn.executemany(
+            """
+            INSERT INTO bootstrap_comparisons (
+                run_id, comparison, is_primary, mean_diff_pct, ci_low_pct, ci_high_pct,
+                p_value, p_value_holm, significant_95, n_days, n_reps
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            bootstrap_rows,
         )
         conn.executemany(
             """

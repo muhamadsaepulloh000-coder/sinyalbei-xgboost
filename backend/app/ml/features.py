@@ -113,15 +113,19 @@ def build_causal_features(
     std20 = close.rolling(20, min_periods=20).std()
     df["bb_width_20"] = ((4.0 * std20) / ma20) * 100.0
 
-    # Volume features (causal: rolling mean/std strictly up to t)
+    # Volume features (causal: rolling mean/std strictly up to t-1 so spike doesn't mask itself)
     vol_ma20 = vol.rolling(20, min_periods=20).mean()
-    vol_std20 = vol.rolling(20, min_periods=20).std().replace(0.0, np.nan)
-    # Use shifted baseline (t-1..t-20) for anomaly Z-score so a huge spike doesn't mask itself!
+    vol_std20 = vol.rolling(20, min_periods=20).std()
     vol_ma20_lag = vol_ma20.shift(1)
     vol_std20_lag = vol_std20.shift(1)
     df["vol_ma20"] = vol_ma20_lag.fillna(vol_ma20)
+    df["log_volume"] = np.log1p(vol.clip(lower=0.0))
     df["vol_ratio_ma20"] = (vol / df["vol_ma20"].replace(0.0, np.nan)).fillna(1.0).clip(0.0, 20.0)
-    df["vol_zscore_20"] = ((vol - df["vol_ma20"]) / vol_std20_lag.replace(0.0, np.nan)).fillna(0.0).clip(-6.0, 12.0)
+    # Bab 3.3.9 edge case: when 20D volume std == 0, do not divide by zero; set Z=0 and z_valid=0
+    valid_std = vol_std20_lag.notna() & (vol_std20_lag > 0.0)
+    df["z_valid"] = valid_std.astype(int)
+    z_raw = np.where(valid_std, (vol - df["vol_ma20"]) / vol_std20_lag.replace(0.0, np.nan), 0.0)
+    df["vol_zscore_20"] = pd.Series(z_raw, index=df.index).fillna(0.0).clip(-6.0, 12.0)
 
     df["intraday_range_pct"] = ((high - low) / close) * 100.0
 
@@ -153,9 +157,15 @@ def build_causal_features(
     df["ihsg_beta_60"] = (cov / var).fillna(1.0).clip(-2.0, 4.0)
     df["rel_strength_5d"] = df["ret_5d"] - df["ihsg_ret_5d"]
 
-    # Forward target (ONLY used for training/evaluation rows where t + horizon < len)
+    # Forward target (Bab 3.3.8): open_{t+1} to close_{t+h} (executable return, zero look-ahead)
+    open_next = df["open_price"].astype(float).shift(-1)
+    df["open_next"] = open_next
+    df["target_ret_o2c"] = ((close.shift(-horizon) / open_next.replace(0.0, np.nan)) - 1.0) * 100.0
+    # Close-to-close target kept as alias for legacy compatibility checks
     df["target_ret"] = ((close.shift(-horizon) / close) - 1.0) * 100.0
     df["target_date"] = df["trade_date"].shift(-horizon)
+    # Corporate-action jump marker (> 40% abs raw jump suspended from labeling)
+    df["is_corp_action_jump"] = (close.shift(-horizon).pct_change().abs() > 0.40).fillna(False).astype(int)
 
     return df
 

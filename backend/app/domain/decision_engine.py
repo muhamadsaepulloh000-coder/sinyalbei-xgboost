@@ -347,7 +347,7 @@ def evaluate_decision(context: DecisionContext) -> DecisionResult:
     breakdown = _compute_score_breakdown(context, mean_return, risk_warning, is_blocked)
     total_score = max(0, min(100, sum(breakdown.values())))
 
-    layer_pred = f"Arah proyeksi {mean_return:+.2f}% across {len(returns)} horizon (tren mayor: {context.trend_regime})."
+    layer_pred = f"Arah proyeksi {mean_return:+.2f}% pada {len(returns)} horizon (tren mayor: {context.trend_regime})."
     layer_cp = f"Rentang CP [{context.cp_lower_pct:+.2f}%, {context.cp_upper_pct:+.2f}%], lebar {context.cp_width_pct:.2f}%, akurasi arah OOS {context.confidence_score * 100:.1f}%."
 
     if is_blocked:
@@ -499,4 +499,63 @@ def build_action_levels_idr(spot: float, result: DecisionResult) -> Dict:
         "stop_loss_idr": stop_price,
         "take_profit_idr": tp_price,
         "rr_ratio": round((tp_price - spot) / max(1.0, spot - stop_price), 2) if tp_price > spot > stop_price else 0.0,
+    }
+
+
+def evaluate_bab3_decision(
+    *,
+    trading_status: str,
+    z_score: float,
+    if_score: float,
+    pred_return_pct: float,
+    cp_lower_pct: float,
+    drift_recent: bool = False,
+    pred_threshold_pct: float = 1.2,
+    cp_lower_threshold_pct: float = -1.5,
+    z_warn: float = 1.5,
+    z_block: float = 2.0,
+    if_warn: float = 0.50,
+    if_block: float = 0.65,
+    avoid_threshold_pct: float = -3.0,
+) -> Dict:
+    """Exact rule sequence from Proposal Bab 3 Tabel 3.10 (p. 53).
+
+    1. Status emiten != aktif, Z >= z_block, atau (Z > 0 dan IF >= if_block) -> NO TRADE
+    2. Z >= z_warn, atau (Z > 0 dan IF >= if_warn), atau drift_recent (20H) -> Waspada
+    3. Prediksi >= pred_threshold dan CP bawah >= cp_lower_threshold -> BUY (50% jika Waspada)
+    4. Prediksi <= -3,0% -> HINDARI
+    5. Selain itu -> HOLD
+    """
+    if trading_status != "aktif" or z_score >= z_block or (z_score > 0.0 and if_score >= if_block):
+        return {
+            "gate": "diblokir",
+            "decision": "no_trade",
+            "label": "NO TRADE",
+            "size_multiplier": 0.0,
+        }
+    is_waspada = (
+        z_score >= z_warn
+        or (z_score > 0.0 and if_score >= if_warn)
+        or bool(drift_recent)
+    )
+    gate = "waspada" if is_waspada else "lolos"
+    if pred_return_pct >= pred_threshold_pct and cp_lower_pct >= cp_lower_threshold_pct:
+        return {
+            "gate": gate,
+            "decision": "buy",
+            "label": "BUY (50%)" if is_waspada else "BUY",
+            "size_multiplier": 0.5 if is_waspada else 1.0,
+        }
+    if pred_return_pct <= avoid_threshold_pct:
+        return {
+            "gate": gate,
+            "decision": "sell",
+            "label": "HINDARI",
+            "size_multiplier": 0.0,
+        }
+    return {
+        "gate": gate,
+        "decision": "hold",
+        "label": "HOLD",
+        "size_multiplier": 0.0,
     }
