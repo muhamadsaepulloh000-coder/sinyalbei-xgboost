@@ -31,8 +31,10 @@ CURATED_IDX_UNIVERSE: List[tuple] = [
     ("BTPS", "Bank BTPN Syariah Tbk.", "Perbankan", True, False, "Utama", "aktif", "Syariah"),
     ("ARTO", "Bank Jago Tbk.", "Perbankan", True, True, "Utama", "aktif", "Bank digital"),
     ("BBYB", "Bank Neo Commerce Tbk.", "Perbankan", True, False, "Utama", "aktif", "Bank digital"),
+    ("BBSI", "Krom Bank Indonesia Tbk.", "Perbankan", True, False, "Utama", "aktif", "Tercantum pada katalog saham XIDX Twelve Data; verifikasi listing IDX langsung masih diperlukan"),
     ("BBHI", "Allo Bank Indonesia Tbk.", "Perbankan", True, False, "Utama", "aktif", "Bank digital"),
     ("AGRO", "Bank Raya Indonesia Tbk.", "Perbankan", True, False, "Utama", "aktif", "Bank digital BRI"),
+    ("AGRS", "Bank IBK Indonesia Tbk.", "Perbankan", True, False, "Utama", "aktif", "Tercantum pada katalog saham XIDX Twelve Data; verifikasi listing IDX langsung masih diperlukan"),
     ("BANK", "Bank Aladin Syariah Tbk.", "Perbankan", True, False, "Pengembangan", "aktif", "Bank syariah digital"),
     ("AMAR", "Bank Amar Indonesia Tbk.", "Perbankan", True, False, "Pengembangan", "aktif", "Bank digital"),
     ("BBKP", "Bank KB Bukopin Tbk.", "Perbankan", True, False, "Utama", "aktif", "KBMI 2"),
@@ -58,6 +60,7 @@ CURATED_IDX_UNIVERSE: List[tuple] = [
     ("MASB", "Bank Multiarta Sentosa Tbk.", "Perbankan", True, False, "Pengembangan", "aktif", "KBMI 1"),
     ("BSWD", "Bank of India Indonesia Tbk.", "Perbankan", True, False, "Pengembangan", "aktif", "KBMI 1"),
     ("BTPN", "Bank SMBC Indonesia Tbk. (ex BTPN)", "Perbankan", True, False, "Utama", "aktif", "Perubahan nama SMBC/BTPN"),
+    ("SUPA", "Super Bank Indonesia Tbk.", "Perbankan", True, False, "Utama", "aktif", "Tercantum pada katalog saham XIDX Twelve Data; verifikasi listing IDX langsung masih diperlukan"),
     ("BSSR", "Baramulti Suksessarana Tbk.", "Energi & Pertambangan", False, False, "Utama", "aktif", "IDX energi"),
 
     # --- LQ45 / TOP-CAP NON-BANK IDX ---

@@ -6,16 +6,22 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test tests/unit/*.test.ts",
     "preview": "vite preview --port 4173"
   },
   "dependencies": {
+    "@tanstack/react-table": "^9.3.8",
+    "lightweight-charts": "^5.4.0",
+    "lucide-react": "^1.97.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

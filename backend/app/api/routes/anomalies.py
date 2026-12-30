@@ -2,8 +2,9 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
 
+from ...core.security import AuthPrincipal, enforce_rate_limit, require_role
 from ...data.repository import get_conn, get_latest_completed_run
 
 router = APIRouter()
@@ -11,9 +12,12 @@ router = APIRouter()
 
 @router.get("/api/anomalies")
 def get_anomalies(
+    request: Request,
     z_block: Optional[float] = Query(default=None, ge=1.0, le=6.0),
     if_block: Optional[float] = Query(default=None, ge=0.2, le=0.99),
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
 ):
+    enforce_rate_limit(request, key_prefix="anomalies")
     latest = get_latest_completed_run()
     if not latest:
         return {"run_id": None, "events": [], "thresholds": {}}

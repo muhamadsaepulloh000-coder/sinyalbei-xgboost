@@ -108,6 +108,29 @@ def get_latest_completed_run() -> Optional[Dict]:
         return d
 
 
+def get_latest_sync_state() -> Optional[Dict]:
+    """Return the newest persisted sync job outcome without inferring provider health."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT status, result_json, error, updated_at
+            FROM jobs
+            WHERE kind='sync'
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+    if not row:
+        return None
+    result = json.loads(row["result_json"]) if row["result_json"] else None
+    return {
+        "job_status": row["status"],
+        "result": result,
+        "error": row["error"],
+        "updated_at": row["updated_at"],
+    }
+
+
 def get_ohlcv_df_rows(ticker: str, limit: Optional[int] = None) -> List[Dict]:
     with get_conn() as conn:
         if limit:

@@ -20,7 +20,7 @@ switch ($Action) {
     }
     "backup" {
         $backupCommand = 'from pathlib import Path; from app.data.repository import backup_db; print(backup_db(Path("data/sinyalbei.db"), Path("backups")))'
-        Push-Location (Join-Path $root "backend")
+        Push-Location $root
         try {
             & $python -c $backupCommand
         }

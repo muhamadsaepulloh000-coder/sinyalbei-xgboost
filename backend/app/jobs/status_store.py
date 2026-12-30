@@ -153,7 +153,7 @@ def update_job(
     if status is not None:
         fields.append("status=?")
         values.append(status)
-        if status in ("completed", "failed"):
+        if status in ("completed", "partial", "failed"):
             fields.append("finished_at=?")
             values.append(_utcnow())
     if progress is not None:

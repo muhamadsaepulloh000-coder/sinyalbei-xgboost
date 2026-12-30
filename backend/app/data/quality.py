@@ -1,11 +1,14 @@
 """OHLCV Data Contract validation, outlier checks, IDX market session, and freshness persistence."""
 
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 import pandas as pd
+
+from ..core.logging_config import log_event
 
 WIB = timezone(timedelta(hours=7))
 
@@ -20,9 +23,9 @@ class DataQualityReport:
     latest_date: Optional[str] = None
     stale_minutes: Optional[int] = None
     freshness_status: str = "unknown"
-    source: str = "Yahoo Finance"
+    source: str = "Unknown source"
     fetched_at: Optional[str] = None
-    license_note: str = "Delayed/free Yahoo Finance data; no paid Level-2 or licensed order-flow data."
+    license_note: str = "Provider and license details were not recorded for this quality check."
 
 
 def get_idx_market_status(now_utc: Optional[datetime] = None) -> Dict:
@@ -68,7 +71,7 @@ def compute_stale_minutes(latest_trade_date: Optional[str], now_utc: Optional[da
 def validate_ohlcv(
     df: pd.DataFrame,
     *,
-    source: str = "Yahoo Finance",
+    source: str = "Unknown source",
     fetched_at: Optional[str] = None,
     max_abs_daily_jump_pct: float = 35.5,
 ) -> DataQualityReport:
@@ -96,6 +99,15 @@ def validate_ohlcv(
     reasons: List[str] = []
     if ((prices <= 0) | prices.isna()).any().any():
         reasons.append("non_positive_ohlcv")
+    if any(not math.isfinite(float(value)) for value in prices.to_numpy().flat):
+        reasons.append("non_finite_ohlcv")
+
+    if "volume" in df.columns:
+        volume = pd.to_numeric(df["volume"], errors="coerce")
+        if any(not math.isfinite(float(value)) for value in volume.to_numpy()):
+            reasons.append("non_finite_ohlcv")
+        if (volume < 0).any():
+            reasons.append("negative_volume")
 
     inconsistent = (
         (prices["high_price"] < prices[["open_price", "low_price", "close_price"]].max(axis=1))
@@ -123,7 +135,7 @@ def validate_ohlcv(
         reasons.append("stale_data")
 
     return DataQualityReport(
-        valid=not [r for r in reasons if r != "stale_data"],
+        valid=not reasons,
         reasons=reasons,
         missing_bars=missing_bars,
         outliers=outliers,
@@ -162,8 +174,15 @@ def record_quality_check(ticker: str, report: DataQualityReport) -> None:
                     report.fetched_at or datetime.now(timezone.utc).isoformat(),
                 ),
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_event(
+            "quality_check_persist_failed",
+            ticker=ticker,
+            source=report.source,
+            error=str(exc),
+            level="ERROR",
+        )
+        raise
 
 
 def get_quality_summary() -> Dict:
@@ -179,9 +198,128 @@ def get_quality_summary() -> Dict:
             FROM data_quality_checks
             """
         ).fetchone()
+        latest = conn.execute(
+            """
+            SELECT ticker, source, valid, reasons_json, latest_date, stale_minutes, checked_at
+            FROM data_quality_checks
+            ORDER BY checked_at DESC, id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+    latest_check = None
+    if latest:
+        latest_check = {
+            "ticker": latest["ticker"],
+            "source": latest["source"],
+            "valid": bool(latest["valid"]),
+            "reasons": json.loads(latest["reasons_json"]),
+            "latest_date": latest["latest_date"],
+            "stale_minutes": latest["stale_minutes"],
+            "checked_at": latest["checked_at"],
+        }
     return {
         "total_checks": int(row["total"] or 0),
         "valid_checks": int(row["valid_count"] or 0),
         "total_outliers": int(row["total_outliers"] or 0),
         "last_checked_at": row["last_checked_at"],
+        "latest_check": latest_check,
+    }
+
+
+def get_persisted_data_state(latest_trade_date: Optional[str]) -> Dict:
+    """Build source, freshness, and degraded indicators only from persisted outcomes."""
+    from ..data.repository import get_latest_sync_state
+
+    stale_minutes, freshness_status = compute_stale_minutes(latest_trade_date)
+    quality = get_quality_summary()
+    sync = get_latest_sync_state()
+    sync_result = sync.get("result") if sync else None
+    latest_check = quality["latest_check"]
+
+    if sync_result and sync_result.get("source"):
+        source = sync_result["source"]
+    elif latest_check:
+        source = latest_check["source"]
+    else:
+        source = None
+
+    if sync_result and sync_result.get("status"):
+        sync_status = sync_result["status"]
+    elif sync and sync["job_status"] == "running":
+        sync_status = "running"
+    elif sync and sync["job_status"] == "failed":
+        sync_status = "failed"
+    else:
+        sync_status = "unknown"
+
+    degraded = (
+        freshness_status in {"missing", "stale", "invalid_date"}
+        or sync_status in {"unknown", "partial", "failed"}
+        or source is None
+        or bool(sync_result and sync_result.get("provider_fallback"))
+        or bool(latest_check and not latest_check["valid"])
+    )
+    return {
+        "source": source,
+        "latest_trade_date": latest_trade_date,
+        "stale_minutes": stale_minutes,
+        "freshness_status": freshness_status,
+        "degraded": degraded,
+        "sync_status": sync_status,
+        "last_sync_at": (
+            sync_result.get("synced_at") if sync_result else None
+        ) or (sync.get("updated_at") if sync else None),
+        "sync": {
+            "job_status": sync["job_status"] if sync else "unknown",
+            "status": sync_status,
+            "requested_provider": sync_result.get("requested_provider") if sync_result else None,
+            "provider_selection": sync_result.get("provider_selection") if sync_result else None,
+            "provider_fallback": bool(sync_result and sync_result.get("provider_fallback")),
+            "error": (
+                sync_result.get("ihsg_error") if sync_result else None
+            ) or (sync.get("error") if sync else None),
+            "ihsg_status": sync_result.get("ihsg_status") if sync_result else None,
+            "failed_count": sync_result.get("failed_count") if sync_result else None,
+            "rejected_quality": sync_result.get("rejected_quality") if sync_result else None,
+        },
+        "quality": quality,
+    }
+
+
+def audit_all_ohlcv_quality() -> Dict:
+    """Validate every issuer's stored OHLCV series and persist quality checks.
+
+    Deterministic and offline: reads only from SQLite, never fabricates data.
+    """
+    from ..data.repository import get_conn, get_ohlcv_df_rows
+
+    with get_conn() as conn:
+        issuers = [r["ticker"] for r in conn.execute("SELECT ticker FROM issuers ORDER BY ticker").fetchall()]
+
+    checked = 0
+    valid = 0
+    invalid = 0
+    invalid_tickers: List[str] = []
+    now = datetime.now(timezone.utc).isoformat()
+    for ticker in issuers:
+        rows = get_ohlcv_df_rows(ticker)
+        df = pd.DataFrame(rows)
+        rep = validate_ohlcv(
+            df,
+            source="Stored SQLite OHLCV (original provider unknown)",
+            fetched_at=now,
+        )
+        record_quality_check(ticker, rep)
+        checked += 1
+        if rep.valid:
+            valid += 1
+        else:
+            invalid += 1
+            invalid_tickers.append(ticker)
+    return {
+        "checked": checked,
+        "valid": valid,
+        "invalid": invalid,
+        "invalid_tickers": invalid_tickers,
+        "recorded_at": now,
     }

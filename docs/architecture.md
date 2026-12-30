@@ -6,7 +6,7 @@ SinyalBEI is a layered research and decision-support application for Indonesia S
 Market Data Provider Adapter (Yahoo Finance .JK default; LicensedIdxProvider hook)
         |  (retry + backoff + TTL quote cache + DataQualityReport validation)
         v
-backend/app/data_fetcher.py ---> backend/data/sinyalbei.db (SQLite WAL + v001..v003 migrations)
+backend/app/data_fetcher.py ---> backend/data/sinyalbei.db (SQLite WAL + v001..v004 migrations)
         |                                     |
         |                       +-------------+-------------+
         |                       |                           |

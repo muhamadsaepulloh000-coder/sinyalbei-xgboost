@@ -54,7 +54,7 @@ Model prediksi return berbasis *point estimate* (misalnya XGBoost murni) kerap m
 
 ## 3. Aturan Domain Bursa Efek Indonesia (BEI)
 
-Aturan berikut dienkode langsung pada modul `app/js/idx-rules.js` dan konsisten dengan struktur basis data pada `docs/ERD.md`:
+Aturan berikut dienkode langsung pada modul `legacy/vanilla-web/js/idx-rules.js` dan konsisten dengan struktur basis data pada `docs/ERD.md`:
 
 ### 3.1 Fraksi Harga (Tick Size BEI)
 | Rentang Harga Saham | Fraksi Harga (Tick) |
@@ -195,6 +195,6 @@ Hasil default `--design-system` awalnya menawarkan *Dark Mode OLED* (`#020617`) 
 ---
 
 ## 6. Catatan Asumsi Riset & Konfigurasi Prototipe
-- Data OHLCV, nilai prediksi, kuantil conformal, SHAP, dan log anomali pada prototipe UI (`app/js/data.js`) adalah **data sintetis deterministik yang realistis** meniru karakteristik harga, fraksi tick, dan volatilitas 12 saham IDX LQ45/IDX80 periode Juli–Desember 2026 untuk keperluan demonstrasi antarmuka dan validasi alur kerja.
-- Seluruh rumus fraksi tick, pembulatan lot (100 lembar), fee transaksi (`0,15%` beli / `0,25%` jual), recalc pita conformal saat `α` berubah, dan logika filter risiko anomali dijalankan secara nyata di browser melalui `app/js/idx-rules.js`.
+- Data OHLCV, nilai prediksi, kuantil conformal, SHAP, dan log anomali pada prototipe UI (`legacy/vanilla-web/js/data.js`) adalah **data sintetis deterministik yang realistis** meniru karakteristik harga, fraksi tick, dan volatilitas 12 saham IDX LQ45/IDX80 periode Juli–Desember 2026 untuk keperluan demonstrasi antarmuka dan validasi alur kerja.
+- Seluruh rumus fraksi tick, pembulatan lot (100 lembar), fee transaksi (`0,15%` beli / `0,25%` jual), recalc pita conformal saat `α` berubah, dan logika filter risiko anomali dijalankan secara nyata di browser melalui `legacy/vanilla-web/js/idx-rules.js`.
 - Untuk produksi penuh, sumber data direkomendasikan dari feed EOD resmi BEI / vendor berlisensi (bukan *scraping* melanggar ToS), disimpan pada PostgreSQL + TimescaleDB sesuai `docs/ERD.md`.

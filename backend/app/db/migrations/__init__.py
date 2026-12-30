@@ -7,6 +7,8 @@ from . import (
     v002_manual_portfolio,
     v003_reliability_observability,
     v004_bab3_alignment,
+    v005_performance_indexes,
+    v006_enrichment_provenance,
 )
 
 _MIGRATIONS = (
@@ -14,6 +16,8 @@ _MIGRATIONS = (
     v002_manual_portfolio.apply,
     v003_reliability_observability.apply,
     v004_bab3_alignment.apply,
+    v005_performance_indexes.apply,
+    v006_enrichment_provenance.apply,
 )
 
 

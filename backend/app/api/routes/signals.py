@@ -2,10 +2,11 @@
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ...core.config import MODEL_DIR
-from ...core.security import AuthPrincipal, audit_action, require_role
+from ...core.security import AuthPrincipal, audit_action, enforce_rate_limit, require_role
 from ...data.events import MarketEvent, evaluate_event_gate, list_market_events
 from ...data.repository import get_conn, get_latest_completed_run
 from ...domain.decision_engine import (
@@ -16,8 +17,9 @@ from ...domain.decision_engine import (
     load_active_decision_config,
 )
 from ...domain.idx_rules import get_tick_size, round_to_tick
+from ...ml.conformal import _conformal_quantile
 from ...ml.features import FEATURE_COLUMNS
-from ...ml.predictor import predict_from_artifact
+from ...ml.predictor import predict_with_explanation
 from ...ml.registry import ModelRegistry
 
 router = APIRouter()
@@ -25,6 +27,7 @@ router = APIRouter()
 
 @router.get("/api/signals")
 def list_signals(
+    request: Request,
     search: str = "",
     sector: str = "all",
     group: str = "all",  # all | bank | lq45 | nonbank
@@ -32,7 +35,9 @@ def list_signals(
     risk_mode: Optional[str] = Query(default=None),
     z_block: Optional[float] = Query(default=None, ge=1.0, le=6.0),
     if_block: Optional[float] = Query(default=None, ge=0.2, le=0.99),
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
 ):
+    enforce_rate_limit(request, key_prefix="signals")
     latest = get_latest_completed_run()
     if not latest:
         return {"run_id": None, "signals": [], "counts": {"lolos": 0, "waspada": 0, "diblokir": 0}}
@@ -185,32 +190,93 @@ def list_signals(
 
 
 @router.get("/api/models/{ticker}/infer")
-def model_artifact_status(ticker: str, run_id: str, horizon: int = 5):
+def model_artifact_status(
+    ticker: str,
+    run_id: str,
+    horizon: int = 5,
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
+):
     try:
         return ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+def _resolve_cp_q_hat(run_id: str, alpha: Optional[float]) -> tuple[Optional[float], float, Optional[str]]:
+    """Resolve Conformal Prediction q-hat from stored residuals/calibration for a run."""
+    with get_conn() as conn:
+        run_row = conn.execute("SELECT alpha, cp_method FROM model_runs WHERE run_id=?", (run_id,)).fetchone()
+        run_alpha = float(run_row["alpha"]) if run_row and run_row["alpha"] is not None else 0.10
+        alpha_used = float(alpha) if alpha is not None else run_alpha
+        residuals = [
+            float(r[0])
+            for r in conn.execute(
+                "SELECT abs_err_pct FROM nonconformity_residuals WHERE run_id=?", (run_id,)
+            ).fetchall()
+        ]
+        if residuals:
+            return _conformal_quantile(np.asarray(residuals, dtype=float), alpha_used), alpha_used, (
+                run_row["cp_method"] if run_row else None
+            )
+        cal_row = conn.execute(
+            "SELECT q_hat_pct FROM calibration_points WHERE run_id=? AND ABS(alpha - ?) < 1e-9",
+            (run_id, alpha_used),
+        ).fetchone()
+        if cal_row and cal_row["q_hat_pct"] is not None:
+            return float(cal_row["q_hat_pct"]), alpha_used, (run_row["cp_method"] if run_row else None)
+    return None, alpha_used, None
+
+
 @router.post("/api/models/{ticker}/infer")
 def model_infer(
+    request: Request,
     ticker: str,
     run_id: str,
     horizon: int,
     features: List[List[float]],
+    alpha: Optional[float] = Query(default=None, ge=0.01, le=0.50),
     principal: AuthPrincipal = Depends(require_role("researcher")),
 ):
+    enforce_rate_limit(request, limit_per_minute=30, key_prefix="infer")
     try:
         record = ModelRegistry(MODEL_DIR).load(ticker.upper(), run_id, horizon)
-        feat_names = record["metadata"].get("features") or (FEATURE_COLUMNS if len(features[0]) == len(FEATURE_COLUMNS) else None)
-        result = predict_from_artifact(record["artifact_path"], features, feature_names=feat_names)
-        audit_action("model.infer", principal.actor, f"{ticker.upper()}:{run_id}", "ok", role=principal.role)
+        if not features:
+            raise HTTPException(status_code=422, detail="Fitur inferensi tidak boleh kosong.")
+        feat_names = record["metadata"].get("features") or (
+            FEATURE_COLUMNS if len(features[0]) == len(FEATURE_COLUMNS) else None
+        )
+        q_hat, alpha_used, cp_method = _resolve_cp_q_hat(run_id, alpha)
+        result = predict_with_explanation(
+            record["artifact_path"],
+            features,
+            feature_names=feat_names,
+            q_hat=q_hat,
+            alpha=alpha_used,
+        )
+        # Backward-compatible `predictions` list alongside single-row prediction/shap fields.
+        if result.get("explanation_available") and "prediction" in result:
+            result["predictions"] = [result["prediction"]]
+        if q_hat is None:
+            result["cp_note"] = "q_hat tidak tersedia untuk run ini; interval CP tidak dihitung."
+        audit_action(
+            "model.infer",
+            principal.actor,
+            f"{ticker.upper()}:{run_id}",
+            "ok",
+            role=principal.role,
+            details={"horizon": horizon, "alpha": alpha_used, "cp_available": q_hat is not None},
+        )
         return {
             "ticker": ticker.upper(),
             "run_id": run_id,
             "horizon": horizon,
             "artifact_sha256": record["artifact_sha256"],
+            "alpha": alpha_used,
+            "q_hat_pct": round(q_hat, 4) if q_hat is not None else None,
+            "cp_method": cp_method,
             **result,
         }
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        msg = str(exc)
+        status = 404 if ("Artefak" in msg or "tidak ditemukan" in msg) else 422
+        raise HTTPException(status_code=status, detail=msg)

@@ -3,10 +3,11 @@
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from ...data.events import MarketEvent, evaluate_event_gate, list_market_events
-from ...data.news import list_news_items
+from ...core.security import AuthPrincipal, enforce_rate_limit, require_role
+from ...data.events import MarketEvent, evaluate_event_gate
+from ...data.market_enrichment import get_market_events_for_ticker, get_news_for_ticker
 from ...data.quality import compute_stale_minutes
 from ...data.repository import get_conn, get_latest_completed_run, get_ohlcv_df_rows
 from ...data_fetcher import fetch_latest_quote
@@ -26,11 +27,14 @@ router = APIRouter()
 
 @router.get("/api/stocks/{ticker}")
 def get_stock_detail(
+    request: Request,
     ticker: str,
     bars: int = Query(default=160, ge=30, le=600),
     risk_mode: str = Query(default="konservatif"),
     capital_idr: float = Query(default=100_000_000.0, ge=1_000_000.0),
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
 ):
+    enforce_rate_limit(request, key_prefix="stocks")
     tk = ticker.upper()
     mode = risk_mode.lower() if risk_mode.lower() in RISK_PROFILES else "konservatif"
     prof = RISK_PROFILES[mode]
@@ -93,8 +97,8 @@ def get_stock_detail(
 
     # Compute rich real market context strictly from SQLite OHLCV + IHSG
     mctx = compute_market_context(ohlcv_full, ihsg_full, min_avg_value_idr=prof["min_avg_value_idr"])
-    events = list_market_events(tk, limit=12)
-    news = list_news_items(tk, limit=8)
+    events = get_market_events_for_ticker(tk, limit=12)
+    news = get_news_for_ticker(tk, limit=8)
 
     decision_detail = None
     stress_test = None
@@ -188,7 +192,12 @@ def get_stock_detail(
 
 
 @router.get("/api/stocks/{ticker}/quote")
-def refresh_quote(ticker: str):
+def refresh_quote(
+    request: Request,
+    ticker: str,
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
+):
+    enforce_rate_limit(request, limit_per_minute=30, key_prefix="quote")
     quote = fetch_latest_quote(ticker.upper())
     quote.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
     quote.setdefault("freshness_status", "delayed_or_eod")

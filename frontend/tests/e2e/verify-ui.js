@@ -1,5 +1,5 @@
 // Reusable Playwright verification & screenshot capture script for SinyalBEI.
-// Run with: node tests/verify-ui.js
+// Run with: node frontend/tests/e2e/verify-ui.js
 // Expects TARGET_URL (default http://127.0.0.1:4173) and PW_ARTIFACT_DIR (default ./playwright-artifacts).
 
 const fs = require("node:fs");

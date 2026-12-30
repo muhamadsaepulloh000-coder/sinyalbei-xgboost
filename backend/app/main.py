@@ -12,9 +12,14 @@ from fastapi.staticfiles import StaticFiles
 
 from .api.routes.anomalies import router as anomalies_router
 from .api.routes.calibration import router as calibration_router
+from .api.routes.history import router as history_router
+from .api.routes.market import router as market_router
 from .api.routes.meta import router as meta_router
+from .api.routes.model_performance import router as model_performance_router
+from .api.routes.monitoring import router as monitoring_router
 from .api.routes.pipeline import router as pipeline_router
 from .api.routes.portfolio import router as portfolio_router
+from .api.routes.settings import router as settings_router
 from .api.routes.signals import router as signals_router
 from .api.routes.sizing import router as sizing_router
 from .api.routes.stocks import router as stocks_router
@@ -103,6 +108,11 @@ app.include_router(calibration_router)
 app.include_router(anomalies_router)
 app.include_router(portfolio_router)
 app.include_router(sizing_router)
+app.include_router(market_router)
+app.include_router(monitoring_router)
+app.include_router(settings_router)
+app.include_router(model_performance_router)
+app.include_router(history_router)
 
 
 if FRONTEND_DIST.exists():

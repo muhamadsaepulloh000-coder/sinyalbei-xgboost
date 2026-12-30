@@ -12,14 +12,28 @@ Forest, ADWIN) dan React + TypeScript.
 
 ## Struktur
 
-- `backend/app/` — API, market-data ingestion, domain rules, model pipeline, SQLite, and job status.
-- `backend/data/sinyalbei.db` — Local SQLite database; keep this path unchanged.
-- `backend/models/` — Local model artifacts; not committed.
-- `frontend/src/` — React 18 + TypeScript application and Vite entry point.
-- `frontend/dist/` — Production build served by FastAPI.
-- `backend/tests/` — pytest suite.
-- `docs/` — [architecture](docs/architecture.md), [runbook](docs/runbook.md),
-  [data contract](docs/data-contract.md), [ERD](docs/ERD.md), and [use cases](docs/USE_CASE.md).
+```text
+XGBoost/
+├── backend/                    # FastAPI + Python pipeline
+│   ├── app/                    # api/, core/, data/, db/migrations/, domain/, jobs/, ml/, backtest/
+│   ├── data/sinyalbei.db       # Local SQLite database (path tetap)
+│   ├── models/                 # Model artifacts (tidak di-commit)
+│   ├── backups/                # Database backups
+│   └── tests/                  # pytest: unit/ & integration/
+├── frontend/                   # React 18 + TypeScript (Vite)
+│   ├── src/                    # App.tsx, api.ts, types.ts, components/, features/
+│   ├── dist/                   # Production build yang disajikan FastAPI (path tetap)
+│   └── tests/e2e/              # Playwright smoke & screenshot scripts
+├── docs/                       # architecture, runbook, data-contract, ERD, PRD, USE_CASE, ADR/
+├── legacy/vanilla-web/         # Arsip prototipe UI v1 (tidak dipakai runtime)
+├── scripts/backup_db.ps1       # Backup SQLite online (retensi 10)
+├── scripts.ps1                 # dev | test | build | backup
+├── pyproject.toml              # Konfigurasi pytest, Ruff, dan packaging
+└── .env.example                # Template variabel lingkungan (tanpa secret)
+```
+
+Lihat [architecture](docs/architecture.md), [runbook](docs/runbook.md),
+[data contract](docs/data-contract.md), [ERD](docs/ERD.md), dan [use cases](docs/USE_CASE.md).
 
 ## Menjalankan
 

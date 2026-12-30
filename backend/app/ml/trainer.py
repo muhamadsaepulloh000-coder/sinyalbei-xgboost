@@ -42,6 +42,28 @@ from .anomaly import _classify_anomaly, iforest_anomaly_scores, scalar_if_score
 from .conformal import _conformal_quantile
 from .drift import ADWINDetector
 from .registry import ModelRegistry
+from .baseline import (
+    evaluate_baseline,
+    evaluate_promotion_gate,
+    get_available_baselines,
+)
+
+
+def _past_training_slice(
+    labeled: pd.DataFrame, test_start_date: str, train_window: int
+) -> pd.DataFrame:
+    """Return the latest training rows whose labels mature before the test date."""
+    eligible = labeled.loc[labeled["target_date"] < test_start_date]
+    return eligible.iloc[-train_window:]
+
+
+def _is_label_mature(target_date: str, current_date: str) -> bool:
+    """A forward label is observable only once its target trading date has passed."""
+    return target_date <= current_date
+
+
+def _promotion_run_status(promotion: Dict) -> str:
+    return "completed" if promotion.get("promote") is True else "candidate"
 
 
 def _build_xgb_model(seed: int = 42, early_stopping_rounds: Optional[int] = None) -> xgb.XGBRegressor:
@@ -213,6 +235,9 @@ def run_walk_forward_pipeline(
     all_oos_width_sliding: List[float] = []
     all_oos_covered_sliding: List[int] = []
     all_oos_covered_split: List[int] = []
+    all_oos_baseline_preds: Dict[str, List[float]] = {
+        name: [] for name in get_available_baselines()
+    }
 
     # Per-date candidate signal buckets by ablation variant (Bab 3 Tabel 3.9 & 3.27)
     variant_keys = ["naive", "xgb_only", "xgb_cp", "xgb_vol", "xgb_cp_vol", "full_sys"]
@@ -281,9 +306,12 @@ def run_walk_forward_pipeline(
             oos_z: List[float] = []
             oos_if: List[float] = []
             oos_drifts: List[int] = []
+            baseline_oos_preds: Dict[str, List[float]] = {
+                name: [] for name in get_available_baselines()
+            }
 
             residual_buffer: List[float] = []
-            pending_residuals: Deque[Tuple[int, float, str]] = deque()
+            pending_residuals: Deque[Tuple[str, float, str]] = deque()
             static_split_q: Dict[float, float] = {}
             adwin = ADWINDetector(delta=0.002, max_window=eff_cal, min_subwindow=14)
             last_drift_idx: Optional[int] = None
@@ -294,14 +322,17 @@ def run_walk_forward_pipeline(
 
             # Seed initial residual buffer from end of initial training slice (using holdout calibration split)
             init_cal_start = max(60, start_oos - eff_cal)
-            init_tr_end = init_cal_start
-            if init_tr_end >= 60:
+            cal_start_date = str(labeled.iloc[init_cal_start]["trade_date"])
+            oos_start_date = str(labeled.iloc[start_oos]["trade_date"])
+            init_train = _past_training_slice(labeled, cal_start_date, eff_train)
+            if len(init_train) >= 60:
                 m_init = _build_xgb_model(seed=42 + idx_i)
                 m_init.fit(
-                    labeled.loc[: init_tr_end - 1, FEATURE_COLUMNS],
-                    labeled.loc[: init_tr_end - 1, y_col],
+                    init_train[FEATURE_COLUMNS],
+                    init_train[y_col],
                 )
                 cal_slice = labeled.iloc[init_cal_start:start_oos]
+                cal_slice = cal_slice.loc[cal_slice["target_date"] < oos_start_date]
                 if not cal_slice.empty:
                     p_cal = m_init.predict(cal_slice[FEATURE_COLUMNS])
                     r_cal = np.abs(cal_slice[y_col].to_numpy() - p_cal)
@@ -317,18 +348,21 @@ def run_walk_forward_pipeline(
             t = start_oos
             while t < len(labeled):
                 block_end = min(len(labeled), t + DEFAULT_RETRAIN_STEP)
-                # Train strictly on past rows whose target_date is BEFORE index t (subtract horizon to eliminate overlap!)
-                strict_end = max(60, t - horizon)
-                train_start = max(0, strict_end - eff_train)
+                test_start_date = str(labeled.iloc[t]["trade_date"])
 
                 if cur_model is None or (t - last_train_end) >= DEFAULT_RETRAIN_STEP:
-                    tr_slice = labeled.iloc[train_start:strict_end]
+                    tr_slice = _past_training_slice(labeled, test_start_date, eff_train)
                     if len(tr_slice) >= 120:
                         val_cut = max(60, int(len(tr_slice) * 0.85))
+                        fit_slice = _past_training_slice(
+                            tr_slice.iloc[:val_cut],
+                            str(tr_slice.iloc[val_cut]["trade_date"]),
+                            len(tr_slice),
+                        )
                         cur_model = _build_xgb_model(seed=42 + idx_i, early_stopping_rounds=50)
                         cur_model.fit(
-                            tr_slice.iloc[:val_cut][FEATURE_COLUMNS],
-                            tr_slice.iloc[:val_cut][y_col],
+                            fit_slice[FEATURE_COLUMNS],
+                            fit_slice[y_col],
                             eval_set=[(tr_slice.iloc[val_cut:][FEATURE_COLUMNS], tr_slice.iloc[val_cut:][y_col])],
                             verbose=False,
                         )
@@ -348,6 +382,15 @@ def run_walk_forward_pipeline(
 
                 blk = labeled.iloc[t:block_end]
                 preds_blk = cur_model.predict(blk[FEATURE_COLUMNS])
+                baseline_models = get_available_baselines()
+                for baseline_name, baseline_model in baseline_models.items():
+                    baseline_model.fit(
+                        tr_slice[FEATURE_COLUMNS].to_numpy(),
+                        tr_slice[y_col].to_numpy(dtype=float),
+                    )
+                    baseline_oos_preds[baseline_name].extend(
+                        baseline_model.predict(blk[FEATURE_COLUMNS].to_numpy()).tolist()
+                    )
                 if_scores = iforest_anomaly_scores(
                     cur_if.decision_function(blk[anom_cols].fillna(0.0).to_numpy())
                 )
@@ -358,8 +401,8 @@ def run_walk_forward_pipeline(
                     dt = str(row["trade_date"])
 
                     # Release matured residuals strictly when s + horizon <= cur_idx (zero leakage!)
-                    while pending_residuals and (pending_residuals[0][0] + horizon) <= cur_idx:
-                        matured_idx, matured_err, matured_dt = pending_residuals.popleft()
+                    while pending_residuals and _is_label_mature(pending_residuals[0][0], dt):
+                        target_dt, matured_err, matured_dt = pending_residuals.popleft()
                         residual_buffer.append(matured_err)
                         if len(residual_buffer) > eff_cal:
                             residual_buffer.pop(0)
@@ -406,7 +449,7 @@ def run_walk_forward_pipeline(
                         cal_widths[a].append(2.0 * qa_ad)
 
                     # Queue residual for delayed release after horizon h closes
-                    pending_residuals.append((cur_idx, abs_err, dt))
+                    pending_residuals.append((str(row["target_date"]), abs_err, dt))
 
                     oos_dates.append(dt)
                     oos_preds.append(y_pred)
@@ -639,6 +682,12 @@ def run_walk_forward_pipeline(
             oos_rmse = float(np.sqrt(np.mean((yt_arr - yp_arr) ** 2)))
             oos_dir = float(np.mean((yt_arr > 0) == (yp_arr > 0))) * 100.0
             oos_cov = float(np.mean((yt_arr >= lo_arr) & (yt_arr <= hi_arr))) * 100.0
+            baseline_metrics = {
+                name: evaluate_baseline(yt_arr, np.asarray(predictions, dtype=float), prefix=name)
+                for name, predictions in baseline_oos_preds.items()
+            }
+            for name, predictions in baseline_oos_preds.items():
+                all_oos_baseline_preds[name].extend(predictions)
 
             # Persist reproducible joblib model artifact + metadata per ticker/run
             try:
@@ -666,6 +715,9 @@ def run_walk_forward_pipeline(
                             "oos_rmse_pct": round(oos_rmse, 3),
                             "oos_dir_acc_pct": round(oos_dir, 2),
                             "oos_coverage_pct": round(oos_cov, 2),
+                            "oos_count": int(len(yt_arr)),
+                            "horizon": int(horizon),
+                            "baseline_comparison": baseline_metrics,
                         },
                     },
                 )
@@ -761,6 +813,7 @@ def run_walk_forward_pipeline(
 
     ablation_rows: List[tuple] = []
     curves: Dict[str, List[float]] = {}
+    variant_stats: Dict[str, Dict] = {}
     yt_all = np.asarray(all_oos_y, dtype=float)
     yp_all = np.asarray(all_oos_pred, dtype=float)
     base_mae = float(np.mean(np.abs(yt_all - yp_all))) if len(yt_all) else 0.0
@@ -818,6 +871,7 @@ def run_walk_forward_pipeline(
             mpiw = mpiw_slide if v in ("xgb_cp", "xgb_cp_vol", "full_sys") else None
 
         curves[v] = c_vals
+        variant_stats[v] = stats
         ablation_rows.append(
             (
                 run_id,
@@ -920,6 +974,32 @@ def run_walk_forward_pipeline(
         (run_id, round(float(x), 3))
         for x in all_oos_abs_err[:: max(1, len(all_oos_abs_err) // 800)]
     ]
+    baseline_comparison = {
+        name: evaluate_baseline(
+            np.asarray(all_oos_y, dtype=float),
+            np.asarray(predictions, dtype=float),
+            prefix=name,
+        )
+        for name, predictions in all_oos_baseline_preds.items()
+    }
+    candidate_evidence = {
+        "sample_count": len(all_oos_y),
+        "oos_mae_pct": base_mae,
+        "coverage_pct": picp_slide,
+        "fee_aware_return_pct": variant_stats.get("full_sys", {}).get("total_return_pct"),
+        "fee_aware_max_drawdown_pct": variant_stats.get("full_sys", {}).get("max_drawdown_pct"),
+    }
+    zero_baseline_mae = baseline_comparison.get("naive_zero", {}).get("naive_zero_mae")
+    if zero_baseline_mae is not None and base_mae >= zero_baseline_mae:
+        promotion = {"promote": False, "reason": "primary_oos_metric_not_better_than_naive_zero"}
+    else:
+        promotion = evaluate_promotion_gate(
+            candidate_evidence,
+            incumbent=None,
+            same_oos_dates=False,
+        )
+    run_status = _promotion_run_status(promotion)
+
     summary = {
         "tickers_trained": trained_ok,
         "tickers_failed": failed,
@@ -933,6 +1013,12 @@ def run_walk_forward_pipeline(
         "mean_width_pct": round(mpiw_slide, 2),
         "adwin_total_drifts": len(adwin_to_save),
         "date_range": [sorted_dates[0], sorted_dates[-1]] if sorted_dates else [],
+        "baseline_comparison": baseline_comparison,
+        "promotion": {
+            **promotion,
+            "run_status": run_status,
+            "evidence": candidate_evidence,
+        },
     }
 
     with get_conn() as conn:
@@ -1020,17 +1106,22 @@ def run_walk_forward_pipeline(
         conn.execute(
             """
             UPDATE model_runs
-            SET finished_at=?, status='completed', tickers_trained=?, tickers_failed=?,
+            SET finished_at=?, status=?, tickers_trained=?, tickers_failed=?,
                 total_oos_preds=?, summary_json=?, message=?
             WHERE run_id=?
             """,
             (
                 finished_at,
+                run_status,
                 trained_ok,
                 failed,
                 len(all_oos_y),
                 json.dumps(summary),
-                f"Selesai: {trained_ok} emiten dilatih walk-forward.",
+                (
+                    f"Selesai dan dipromosikan: {trained_ok} emiten."
+                    if run_status == "completed"
+                    else f"Training selesai sebagai kandidat (tidak dipromosikan): {promotion['reason']}."
+                ),
                 run_id,
             ),
         )

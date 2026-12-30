@@ -40,31 +40,34 @@ export const DecisionIntelPanel: React.FC<{
   return (
     <div className="stack-gap">
       {/* 3-Layer Rationale, Decision Score, Action Levels, & Risk Profile */}
-      <section className="panel" aria-label="Analisis keputusan 3 lapis dan skor keyakinan">
+      <section className="panel decision-primary-panel" aria-label="Analisis keputusan 3 lapis dan skor keyakinan">
         <div className="panel-head">
           <div>
-            <h2 className="panel-title">Evaluasi keputusan 3 lapis dan skor keyakinan ({decision.score}/100)</h2>
+            <h2 className="panel-title">Keputusan untuk {detail.issuer.ticker}</h2>
             <p className="panel-sub">
-              Model <span className="mono">{decision.model_version ?? "—"}</span> | Berlaku hingga: <strong>{decision.valid_until}</strong> |{" "}
-              {decision.notification_eligible ? (
-                <span className="pos">Layak notifikasi</span>
-              ) : (
-                <span className="muted">Notifikasi ditahan (hindari spam)</span>
-              )}
+              Model <span className="mono">{decision.model_version ?? "—"}</span> · Berlaku hingga <strong>{decision.valid_until}</strong>
+              {" · "}
+              {decision.notification_eligible ? "Layak notifikasi" : "Notifikasi ditahan"}
             </p>
           </div>
-          <div className="seg-group" role="group" aria-label="Mode profil risiko">
-            {(["konservatif", "moderat", "agresif"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                className="seg-btn"
-                aria-pressed={riskMode === m}
-                onClick={() => onRiskModeChange(m)}
-              >
-                {m.charAt(0).toUpperCase() + m.slice(1)}
-              </button>
-            ))}
+          <div className="decision-panel-controls">
+            <div className="decision-primary-result" aria-label={`Rekomendasi ${decision.decision}, skor ${decision.score} dari 100`}>
+              <Badge kind={decision.decision} label={decision.decision.replace("_", " ").toUpperCase()} />
+              <span className="decision-primary-score">{decision.score}<small>/100</small></span>
+            </div>
+            <div className="seg-group" role="group" aria-label="Mode profil risiko">
+              {(["konservatif", "moderat", "agresif"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="seg-btn"
+                  aria-pressed={riskMode === m}
+                  onClick={() => onRiskModeChange(m)}
+                >
+                  {m.charAt(0).toUpperCase() + m.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

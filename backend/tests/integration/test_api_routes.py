@@ -1,20 +1,54 @@
-from app.api.routes import anomalies, calibration, meta, pipeline, portfolio, signals, sizing, stocks
+from app.api.routes import (
+    anomalies,
+    calibration,
+    history,
+    market,
+    meta,
+    model_performance,
+    monitoring,
+    pipeline,
+    portfolio,
+    settings,
+    signals,
+    sizing,
+    stocks,
+)
 from app.main import app
 
-API_ROUTERS = (meta.router, signals.router, stocks.router, pipeline.router, calibration.router,
-               anomalies.router, portfolio.router, sizing.router)
+API_ROUTERS = (
+    meta.router,
+    signals.router,
+    stocks.router,
+    pipeline.router,
+    calibration.router,
+    anomalies.router,
+    portfolio.router,
+    sizing.router,
+    market.router,
+    monitoring.router,
+    settings.router,
+    model_performance.router,
+    history.router,
+)
 
 
 EXPECTED_METHOD_PATHS = {
     ("GET", "/api/ablation"),
     ("GET", "/api/anomalies"),
+    ("GET", "/api/baseline"),
     ("GET", "/api/calibration"),
+    ("GET", "/api/data-management"),
+    ("POST", "/api/data-management/quality-audit"),
     ("GET", "/api/health"),
     ("GET", "/api/jobs/{job_id}"),
+    ("GET", "/api/market/overview"),
     ("GET", "/api/meta"),
+    ("GET", "/api/model-performance"),
     ("GET", "/api/models/{ticker}/infer"),
     ("POST", "/api/models/{ticker}/infer"),
+    ("GET", "/api/monitoring"),
     ("GET", "/api/pipeline/status"),
+    ("POST", "/api/pipeline/enrich"),
     ("POST", "/api/pipeline/sync"),
     ("POST", "/api/pipeline/train"),
     ("GET", "/api/portfolio"),
@@ -22,8 +56,11 @@ EXPECTED_METHOD_PATHS = {
     ("DELETE", "/api/portfolio/entries/{entry_id}"),
     ("PUT", "/api/portfolio/entries/{entry_id}"),
     ("POST", "/api/position-size"),
+    ("GET", "/api/settings"),
+    ("PUT", "/api/settings/decision-config"),
     ("GET", "/api/signals"),
     ("GET", "/api/stocks/{ticker}"),
+    ("GET", "/api/stocks/{ticker}/history"),
     ("GET", "/api/stocks/{ticker}/quote"),
     ("GET", "/{full_path}"),
 }

@@ -104,10 +104,15 @@ def require_role(min_role: str):
     return _dep
 
 
-def enforce_trigger_rate_limit(request: Request, limit_per_minute: int | None = None) -> None:
+def enforce_rate_limit(
+    request: Request,
+    limit_per_minute: int | None = None,
+    key_prefix: str = "api",
+) -> None:
+    """General-purpose sliding-window rate limiter per IP + key prefix."""
     if limit_per_minute is None:
-        limit_per_minute = int(os.getenv("PIPELINE_RATE_LIMIT_PER_MIN", "10"))
-    key = request.client.host if request.client else "unknown"
+        limit_per_minute = int(os.getenv("API_RATE_LIMIT_PER_MIN", "60"))
+    key = f"{key_prefix}:{request.client.host if request.client else 'unknown'}"
     now = time.monotonic()
     with _rate_lock:
         window = _rate_windows.setdefault(key, deque())
@@ -115,8 +120,17 @@ def enforce_trigger_rate_limit(request: Request, limit_per_minute: int | None = 
         while window and window[0] < cutoff:
             window.popleft()
         if len(window) >= limit_per_minute:
-            raise HTTPException(status_code=429, detail="Terlalu banyak permintaan pipeline.")
+            raise HTTPException(status_code=429, detail="Terlalu banyak permintaan. Coba lagi dalam beberapa saat.")
         window.append(now)
+
+
+def enforce_trigger_rate_limit(request: Request, limit_per_minute: int | None = None) -> None:
+    """Rate limiter for pipeline-trigger endpoints (stricter default)."""
+    enforce_rate_limit(
+        request,
+        limit_per_minute=limit_per_minute,
+        key_prefix="pipeline",
+    )
 
 
 def audit_action(

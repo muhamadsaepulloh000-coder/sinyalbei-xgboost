@@ -1,3 +1,5 @@
+export type RiskMode = "konservatif" | "moderat" | "agresif";
+
 export interface SurvivorshipEntry {
   ticker: string;
   company_name: string;
@@ -14,6 +16,22 @@ export interface PipelineTask {
   last_result: Record<string, unknown> | null;
   last_error: string | null;
   updated_at: string | null;
+  job_id?: string;
+  status?: string;
+  events?: unknown[];
+}
+
+export interface ModelRunSummary {
+  tickers_trained?: number;
+  tickers_failed?: number;
+  total_oos_preds?: number;
+  oos_mae_pct?: number;
+  oos_rmse_pct?: number;
+  empirical_coverage_sliding_pct?: number;
+  empirical_coverage_split_pct?: number;
+  mean_width_pct?: number;
+  adwin_total_drifts?: number;
+  date_range?: string[];
 }
 
 export interface ModelRun {
@@ -31,16 +49,9 @@ export interface ModelRun {
   tickers_trained: number;
   tickers_failed: number;
   total_oos_preds: number;
-  summary: {
-    oos_mae_pct?: number;
-    oos_rmse_pct?: number;
-    empirical_coverage_sliding_pct?: number;
-    empirical_coverage_split_pct?: number;
-    mean_width_pct?: number;
-    adwin_total_drifts?: number;
-    date_range?: string[];
-  };
+  summary: ModelRunSummary;
   message: string;
+  summary_json?: string | null;
 }
 
 export interface MetaResponse {
@@ -66,12 +77,42 @@ export interface MetaResponse {
     wib_time: string;
   };
   data?: {
-    source: string;
+    source: string | null;
     license: string;
+    disclosure?: string;
     freshness: string;
     latest_trade_date?: string | null;
     stale_minutes?: number | null;
     freshness_status?: string;
+    degraded?: boolean;
+    sync_status?: string;
+    last_sync_at?: string | null;
+    sync?: {
+      job_status: string;
+      status: string;
+      requested_provider?: string | null;
+      provider_selection?: string | null;
+      provider_fallback?: boolean;
+      error?: string | null;
+      ihsg_status?: string | null;
+      failed_count?: number | null;
+      rejected_quality?: number | null;
+    };
+    quality?: {
+      total_checks: number;
+      valid_checks: number;
+      total_outliers: number;
+      last_checked_at: string | null;
+      latest_check?: {
+        ticker: string;
+        source: string;
+        valid: boolean;
+        reasons: string[];
+        latest_date: string | null;
+        stale_minutes: number | null;
+        checked_at: string;
+      } | null;
+    };
   };
   latest_run: ModelRun | null;
   task: PipelineTask;
@@ -116,8 +157,13 @@ export interface SignalItem {
   gate_status: "lolos" | "waspada" | "diblokir";
   decision: "buy" | "sell" | "hold" | "no_trade";
   decision_label: string;
+  decision_score?: number;
   size_multiplier: number;
   reward_to_risk: number;
+  stop_loss_pct?: number;
+  take_profit_pct?: number;
+  invalidation?: string;
+  valid_until?: string;
   rationale: string;
   tick_size: number;
   oos_mae_pct: number | null;
@@ -172,7 +218,7 @@ export interface AdwinEvent {
 }
 
 export interface DecisionDetail {
-  risk_mode: "konservatif" | "moderat" | "agresif";
+  risk_mode: RiskMode;
   risk_profile: {
     label: string;
     max_exposure_pct: number;
@@ -254,6 +300,37 @@ export interface StressTestData {
   }[];
 }
 
+export interface FundamentalSnapshot {
+  ticker?: string;
+  pe: number | null;
+  pbv: number | null;
+  roe: number | null;
+  nim: number | null;
+  npl: number | null;
+  source: string;
+  fetched_at: string;
+  license_note?: string;
+}
+
+export interface NewsItem {
+  ticker?: string;
+  headline: string;
+  url: string;
+  source: string;
+  published_at: string;
+  sentiment_label?: string;
+  license_note?: string;
+}
+
+export interface StockEventItem {
+  ticker: string;
+  event_type: string;
+  event_date: string;
+  source: string;
+  description?: string | null;
+  license_note?: string;
+}
+
 export interface StockDetailResponse {
   issuer: {
     ticker: string;
@@ -268,41 +345,36 @@ export interface StockDetailResponse {
     row_count: number;
     last_date: string | null;
     last_close: number | null;
+    last_synced_at?: string | null;
   };
   signal: SignalItem | null;
   decision_detail?: DecisionDetail | null;
   market_context?: MarketContext | null;
   stress_test?: StressTestData | null;
-  fundamentals?: {
-    pe: number | null;
-    pbv: number | null;
-    roe: number | null;
-    nim: number | null;
-    npl: number | null;
-    source: string;
-    fetched_at: string;
-  } | null;
-  events?: { ticker: string; event_type: string; event_date: string; source: string }[];
-  news?: { headline: string; url: string; source: string; published_at: string; sentiment_label?: string }[];
+  fundamentals?: FundamentalSnapshot | null;
+  events?: StockEventItem[];
+  news?: NewsItem[];
   ohlcv: OhlcvBar[];
   signal_history: SignalHistoryRow[];
   adwin_events: AdwinEvent[];
   latest_run: ModelRun | null;
 }
 
+export interface CalibrationPoint {
+  alpha: number;
+  target_pct: number;
+  split_cp_pct: number;
+  sliding_cp_pct: number;
+  mean_width_pct: number;
+  q_hat_pct: number;
+}
+
 export interface CalibrationResponse {
   run_id: string | null;
   cp_method?: string;
   alpha?: number;
-  summary: ModelRun["summary"];
-  points: {
-    alpha: number;
-    target_pct: number;
-    split_cp_pct: number;
-    sliding_cp_pct: number;
-    mean_width_pct: number;
-    q_hat_pct: number;
-  }[];
+  summary: ModelRunSummary;
+  points: CalibrationPoint[];
   residuals: number[];
   adwin_events: AdwinEvent[];
   monitoring?: {
@@ -394,25 +466,29 @@ export interface BacktestTrade {
   vol_zscore: number;
 }
 
+export interface SensitivityRow {
+  cost_rt_pct: number;
+  avg_net_ret_pct: number;
+  win_rate_pct: number;
+  sample_trades: number;
+}
+
+export interface RobustnessInfo {
+  raw_sharpe: number;
+  deflated_sharpe_proxy: number;
+  trials_adjusted: number;
+  oos_observations: number;
+}
+
 export interface AblationResponse {
   run_id: string | null;
-  summary?: ModelRun["summary"];
+  summary?: ModelRunSummary;
   metrics: AblationMetricRow[];
   series: BacktestPoint[];
   trades: BacktestTrade[];
   bootstrap?: BootstrapComparisonRow[];
-  sensitivity?: {
-    cost_rt_pct: number;
-    avg_net_ret_pct: number;
-    win_rate_pct: number;
-    sample_trades: number;
-  }[];
-  robustness?: {
-    raw_sharpe: number;
-    deflated_sharpe_proxy: number;
-    trials_adjusted: number;
-    oos_observations: number;
-  };
+  sensitivity?: SensitivityRow[];
+  robustness?: RobustnessInfo;
 }
 
 export interface PositionSizeResult {
@@ -474,4 +550,395 @@ export interface QuoteRefreshResponse {
   freshness_status?: "delayed_or_eod" | "fresh" | "stale";
   license_note?: string;
   error?: string;
+}
+
+export interface MarketMover {
+  ticker: string;
+  company_name: string;
+  sector: string;
+  trading_status: string;
+  is_lq45: boolean;
+  trade_date: string;
+  close: number;
+  volume: number;
+  value_idr: number;
+  change_pct: number | null;
+}
+
+export interface SectorBreadth {
+  sector: string;
+  count: number;
+  advancers: number;
+  decliners: number;
+  avg_change_pct: number;
+}
+
+export interface MarketOverviewResponse {
+  as_of_date: string | null;
+  universe: {
+    total: number;
+    advancers: number;
+    decliners: number;
+    unchanged: number;
+    no_previous_bar: number;
+  };
+  ihsg: { date: string; close: number; change_pct: number } | null;
+  top_gainers: MarketMover[];
+  top_losers: MarketMover[];
+  most_active: MarketMover[];
+  sectors: SectorBreadth[];
+  signals_summary: {
+    run_id: string | null;
+    gate_counts: Record<string, number>;
+    decision_counts: Record<string, number>;
+  };
+  freshness: {
+    stale_minutes: number | null;
+    freshness_status: string;
+    degraded?: boolean;
+    sync_status?: string;
+    last_sync_at?: string | null;
+  };
+  provenance: {
+    source: string | null;
+    license_note: string;
+    value_note: string;
+    breadth_basis: string;
+  };
+}
+
+export interface QualitySummary {
+  total_checks: number;
+  valid_checks: number;
+  total_outliers: number;
+  last_checked_at: string | null;
+}
+
+export interface MonitoringJob {
+  job_id: string;
+  kind: string;
+  status: string;
+  progress: number;
+  total: number;
+  request?: unknown;
+  result?: unknown;
+  error?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  priority?: number;
+  attempts?: number;
+}
+
+export interface AuditLogRow {
+  correlation_id?: string | null;
+  action: string;
+  actor: string;
+  role?: string | null;
+  resource?: string | null;
+  outcome: string;
+  details?: unknown;
+  created_at: string;
+}
+
+export interface MonitoringResponse {
+  time: string;
+  database: {
+    path_name: string;
+    size_bytes: number;
+    integrity: string;
+    foreign_key_violations: number;
+    migration_version: number;
+    table_counts: Record<string, number | null>;
+  };
+  freshness: {
+    latest_trade_date: string | null;
+    stale_minutes: number | null;
+    freshness_status: string;
+    market_status: { session: string; label: string; is_open: boolean; wib_time: string };
+    quality: QualitySummary;
+  };
+  pipeline: {
+    task_state: PipelineTask;
+    active_jobs: MonitoringJob[];
+    job_counts: Record<string, number>;
+    recent_jobs: MonitoringJob[];
+  };
+  observability: {
+    metrics: Record<string, unknown>;
+    audit_logs: AuditLogRow[];
+  };
+  latest_run: ModelRun | null;
+  drift: {
+    summary: {
+      run_id?: string;
+      events?: number;
+      tickers?: number;
+      first_date?: string | null;
+      last_date?: string | null;
+    };
+    recent_events: AdwinEvent[];
+  };
+  coverage: {
+    target_pct?: number;
+    rolling_coverage_pct?: number | null;
+    calibration_gap_pp?: number | null;
+    sample_count?: number;
+    alarm_status?: string;
+  };
+}
+
+export interface DataManagementTicker {
+  ticker: string;
+  company_name: string;
+  sector: string;
+  trading_status: string;
+  is_bank: number;
+  is_lq45: number;
+  board?: string;
+  note?: string;
+  row_count: number;
+  last_date: string | null;
+  last_synced_at: string | null;
+  last_close: number | null;
+  quality_valid: boolean | null;
+  quality_reasons: string[];
+  missing_bars: number | null;
+  outliers: number | null;
+  duplicate_dates: number | null;
+  quality_latest_date: string | null;
+  stale_minutes: number | null;
+  quality_checked_at: string | null;
+  source: string | null;
+}
+
+export interface DataManagementResponse {
+  overview: {
+    total_issuers: number;
+    synced_issuers: number;
+    unsynced_issuers: string[];
+    total_ohlcv_bars: number;
+    tickers_with_ohlcv: number;
+    date_range: [string | null, string | null];
+    freshness_status: string;
+    stale_minutes: number | null;
+    degraded?: boolean;
+    sync_status?: string;
+  };
+  table_counts: Record<string, number>;
+  quality: QualitySummary;
+  invalid_quality: { ticker: string; reasons: string[]; missing_bars: number | null }[];
+  tickers: DataManagementTicker[];
+  stale_tickers: { ticker: string; trading_status: string; last_date: string | null; row_count: number }[];
+  survivorship_audit: SurvivorshipEntry[];
+  jobs: MonitoringJob[];
+  enrichment: {
+    market_events: number;
+    news_items: number;
+    fundamental_snapshots: number;
+    news_sentiment_scores: number;
+    live_feed_configured: boolean;
+    note: string;
+  };
+  provenance: {
+    source: string | null;
+    license_note: string;
+    quality_method: string;
+  };
+}
+
+export interface DecisionConfig {
+  config_name: string;
+  min_return_base_pct: number;
+  atr_return_multiplier: number;
+  max_cp_width_base_pct: number;
+  atr_width_multiplier: number;
+  max_downside_cp_pct: number;
+  min_reward_to_risk: number;
+  min_confidence_floor: number;
+  z_warn_threshold: number;
+  z_block_threshold: number;
+  iforest_warn_threshold: number;
+  iforest_block_threshold: number;
+  max_stale_minutes: number;
+  stop_atr_multiplier: number;
+  take_profit_rr_target: number;
+}
+
+export interface RiskProfileConfig {
+  label: string;
+  min_return_base_pct?: number;
+  atr_return_multiplier?: number;
+  max_cp_width_base_pct?: number;
+  atr_width_multiplier?: number;
+  max_downside_cp_pct?: number;
+  min_reward_to_risk?: number;
+  min_confidence_floor?: number;
+  z_warn_threshold?: number;
+  z_block_threshold?: number;
+  iforest_warn_threshold?: number;
+  iforest_block_threshold?: number;
+  max_stale_minutes?: number;
+  stop_atr_multiplier?: number;
+  take_profit_rr_target?: number;
+  max_exposure_pct: number;
+  max_sector_pct: number;
+  max_open_positions: number;
+  risk_per_trade_pct: number;
+  min_avg_value_idr: number;
+}
+
+export interface SettingsResponse {
+  active_decision_config: DecisionConfig;
+  decision_configs: { config_name: string; is_active: boolean; updated_at: string }[];
+  risk_profiles: Record<string, RiskProfileConfig>;
+  defaults: { alpha: number; horizon_days: number; z_block: number };
+  universe: { total_issuers: number; synced_issuers: number };
+  latest_run: { run_id: string; horizon_days: number; alpha: number } | null;
+  runtime: {
+    environment: string;
+    server_tokens_configured: boolean;
+    rate_limit_per_min: number;
+    pipeline_worker_mode: string;
+  };
+  notes: { decision_engine: string; tokens: string };
+}
+
+export interface ArtifactRunHealth {
+  run_id: string;
+  count: number;
+  missing_files: number;
+}
+
+export interface ModelPerformanceResponse {
+  runs: ModelRun[];
+  run_count: number;
+  latest: ModelRun | null;
+  latest_summary: ModelRunSummary;
+  artifacts: { total: number; missing_files: number; by_run: ArtifactRunHealth[] };
+  residual_stats: {
+    run_id: string;
+    count: number;
+    mean_abs_err_pct: number | null;
+    max_abs_err_pct: number | null;
+  }[];
+  calibration_points: CalibrationPoint[];
+  bootstrap: { count: number; note: string | null };
+  provenance: { source: string; note: string };
+}
+
+/* ==========================================================================
+   StockScope — Historical Data
+   ========================================================================== */
+
+export type HistoryInterval = "daily" | "weekly" | "monthly";
+
+export interface HistoryRecord {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  adj_close: number;
+  volume: number;
+  change_pct: number | null;
+}
+
+export interface HistoryInsights {
+  highest_close: number | null;
+  highest_close_date: string | null;
+  lowest_close: number | null;
+  lowest_close_date: string | null;
+  average_close: number | null;
+  highest_volume: number | null;
+  highest_volume_date: string | null;
+  average_volume: number | null;
+  total_trading_days: number;
+  period_return_pct: number | null;
+  volatility_annual_pct: number | null;
+}
+
+export interface HistoryQuality {
+  source: string | null;
+  last_synced_at: string | null;
+  last_date: string | null;
+  frequency: string;
+  record_count: number;
+  missing_bars: number | null;
+  duplicate_dates: number | null;
+  outliers: number | null;
+  valid: boolean | null;
+  reasons: string[];
+  checked_at: string | null;
+  adjustment_note: string;
+  status: "verified" | "warning" | "incomplete";
+}
+
+export interface HistoryQuote {
+  as_of_date: string | null;
+  price: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  open: number | null;
+  day_high: number | null;
+  day_low: number | null;
+  volume: number | null;
+}
+
+export interface StockHistoryResponse {
+  ticker: string;
+  yahoo_symbol: string;
+  company_name: string;
+  sector: string;
+  exchange: string;
+  currency: string;
+  interval: HistoryInterval;
+  start: string | null;
+  end: string | null;
+  records: HistoryRecord[];
+  insights: HistoryInsights;
+  quality: HistoryQuality;
+  quote: HistoryQuote;
+}
+
+export interface BaselineModelRow {
+  name: string;
+  label: string;
+  kind: string;
+  mae_pct: number | null;
+  rmse_pct: number | null;
+  dir_acc_pct: number | null;
+  precision_pct: number | null;
+  recall_pct: number | null;
+  f1: number | null;
+}
+
+export interface BaselineResponse {
+  run_id: string | null;
+  evaluation_rows: number;
+  date_range: [string, string] | null;
+  models: BaselineModelRow[];
+  provenance: { source?: string; method?: string; note: string };
+}
+
+export interface InferResponse {
+  ticker: string;
+  run_id: string;
+  horizon: number;
+  artifact_sha256?: string;
+  alpha?: number;
+  q_hat_pct?: number | null;
+  cp_method?: string | null;
+  prediction?: number[] | number;
+  predictions?: number[];
+  shap?: unknown;
+  explanation_available?: boolean;
+  cp_note?: string;
+  [key: string]: unknown;
+}
+
+export interface PipelineTriggerResponse {
+  started: boolean;
+  kind?: string;
+  job_id?: string;
+  status?: string;
 }

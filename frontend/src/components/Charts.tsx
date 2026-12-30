@@ -1,24 +1,109 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { AnomalyRow, BacktestPoint, CalibrationResponse, OhlcvBar, SignalItem } from "../types";
 import { fmtIdr, fmtNum, fmtShortDate, fmtSigned } from "../api";
+import { THEME_CHANGE_EVENT } from "../theme";
 
-const COLORS = {
-  ink: "#121923",
-  muted: "#516072",
-  grid: "#E4E9F0",
-  axis: "#B8C4D2",
-  surface: "#FFFFFF",
-  navy: "#1B365D",
-  navyFill: "rgba(27, 54, 93, 0.13)",
-  navyEdge: "rgba(27, 54, 93, 0.42)",
-  bull: "#0D6B58",
-  bullSoft: "rgba(13, 107, 88, 0.42)",
-  bear: "#A62626",
-  bearSoft: "rgba(166, 38, 38, 0.44)",
-  warn: "#965A06",
-  slate: "#64748B",
-  teal: "#0E7490",
+interface ChartColors {
+  ink: string;
+  muted: string;
+  grid: string;
+  axis: string;
+  surface: string;
+  navy: string;
+  navyFill: string;
+  navyEdge: string;
+  navyHatch: string;
+  bull: string;
+  bullSoft: string;
+  bear: string;
+  bearSoft: string;
+  warn: string;
+  slate: string;
+  teal: string;
+  forecastZone: string;
+  hoverLine: string;
+  bearZone: string;
+  warnZone: string;
+  barQ: string;
+  barOther: string;
+  dotNeutral: string;
+}
+
+const FALLBACK_COLORS: ChartColors = {
+  ink: "#e9eff7",
+  muted: "#9fb0c5",
+  grid: "rgba(148, 163, 184, 0.16)",
+  axis: "#3c4d66",
+  surface: "#0e1522",
+  navy: "#6ea8fe",
+  navyFill: "rgba(110, 168, 254, 0.16)",
+  navyEdge: "rgba(110, 168, 254, 0.5)",
+  navyHatch: "rgba(110, 168, 254, 0.12)",
+  bull: "#34d399",
+  bullSoft: "rgba(52, 211, 153, 0.45)",
+  bear: "#f87171",
+  bearSoft: "rgba(248, 113, 113, 0.42)",
+  warn: "#fbbf24",
+  slate: "#94a3b8",
+  teal: "#22d3ee",
+  forecastZone: "rgba(148, 163, 184, 0.08)",
+  hoverLine: "#94a3b8",
+  bearZone: "rgba(248, 113, 113, 0.08)",
+  warnZone: "rgba(251, 191, 36, 0.07)",
+  barQ: "rgba(248, 113, 113, 0.6)",
+  barOther: "rgba(110, 168, 254, 0.65)",
+  dotNeutral: "rgba(148, 163, 184, 0.55)",
 };
+
+function readChartColors(): ChartColors {
+  if (typeof window === "undefined") return FALLBACK_COLORS;
+  const style = window.getComputedStyle(document.documentElement);
+  const read = (name: string, fallback: string) => {
+    const value = style.getPropertyValue(name).trim();
+    return value || fallback;
+  };
+  return {
+    ink: read("--chart-ink", FALLBACK_COLORS.ink),
+    muted: read("--chart-muted", FALLBACK_COLORS.muted),
+    grid: read("--chart-grid", FALLBACK_COLORS.grid),
+    axis: read("--chart-axis", FALLBACK_COLORS.axis),
+    surface: read("--chart-surface", FALLBACK_COLORS.surface),
+    navy: read("--chart-navy", FALLBACK_COLORS.navy),
+    navyFill: read("--chart-navy-fill", FALLBACK_COLORS.navyFill),
+    navyEdge: read("--chart-navy-edge", FALLBACK_COLORS.navyEdge),
+    navyHatch: read("--chart-navy-hatch", FALLBACK_COLORS.navyHatch),
+    bull: read("--chart-bull", FALLBACK_COLORS.bull),
+    bullSoft: read("--chart-bull-soft", FALLBACK_COLORS.bullSoft),
+    bear: read("--chart-bear", FALLBACK_COLORS.bear),
+    bearSoft: read("--chart-bear-soft", FALLBACK_COLORS.bearSoft),
+    warn: read("--chart-warn", FALLBACK_COLORS.warn),
+    slate: read("--chart-slate", FALLBACK_COLORS.slate),
+    teal: read("--chart-teal", FALLBACK_COLORS.teal),
+    forecastZone: read("--chart-forecast-zone", FALLBACK_COLORS.forecastZone),
+    hoverLine: read("--chart-hover-line", FALLBACK_COLORS.hoverLine),
+    bearZone: read("--chart-bear-zone", FALLBACK_COLORS.bearZone),
+    warnZone: read("--chart-warn-zone", FALLBACK_COLORS.warnZone),
+    barQ: read("--chart-bar-q", FALLBACK_COLORS.barQ),
+    barOther: read("--chart-bar-other", FALLBACK_COLORS.barOther),
+    dotNeutral: read("--chart-dot-neutral", FALLBACK_COLORS.dotNeutral),
+  };
+}
+
+function useChartColors(): ChartColors {
+  const [colors, setColors] = useState<ChartColors>(() => readChartColors());
+  useEffect(() => {
+    const update = () => setColors(readChartColors());
+    update();
+    window.addEventListener(THEME_CHANGE_EVENT, update);
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, update);
+      observer.disconnect();
+    };
+  }, []);
+  return colors;
+}
 
 const FONT_SANS = '12px "IBM Plex Sans", "Segoe UI", system-ui, sans-serif';
 const FONT_MONO = '11px "IBM Plex Mono", "Cascadia Mono", Consolas, monospace';
@@ -83,6 +168,7 @@ export const PriceVolumeCpChart: React.FC<{
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const resizeTick = useResizeTick();
 
+  const colors = useChartColors();
   const history = ohlcv.slice(-windowBars);
   const horizon = signal ? signal.horizon_days : 0;
 
@@ -140,20 +226,20 @@ export const PriceVolumeCpChart: React.FC<{
     const pScale = niceSteps(Math.max(50, pMin - padPrice), pMax + padPrice, 5);
     const priceY = (val: number) => padT + priceH - ((val - pScale.min) / (pScale.max - pScale.min)) * priceH;
 
-    ctx.fillStyle = COLORS.surface;
+    ctx.fillStyle = colors.surface;
     ctx.fillRect(0, 0, width, height);
 
     const forecastZoneX = padL + history.length * slotW;
     if (horizon > 0) {
-      ctx.fillStyle = "rgba(242, 245, 250, 0.72)";
+      ctx.fillStyle = colors.forecastZone;
       ctx.fillRect(forecastZoneX, padT, width - padR - forecastZoneX, priceH);
     }
 
     // Price grid & Y ticks
-    ctx.strokeStyle = COLORS.grid;
+    ctx.strokeStyle = colors.grid;
     ctx.lineWidth = 1;
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     pScale.ticks.forEach((tick) => {
@@ -168,7 +254,7 @@ export const PriceVolumeCpChart: React.FC<{
 
     if (horizon > 0 && signal) {
       ctx.save();
-      ctx.strokeStyle = COLORS.axis;
+      ctx.strokeStyle = colors.axis;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(Math.round(forecastZoneX) + 0.5, padT);
@@ -185,12 +271,12 @@ export const PriceVolumeCpChart: React.FC<{
       forecastPts.forEach((fp, i) => ctx.lineTo(slotX(history.length + i), priceY(fp.high)));
       for (let i = forecastPts.length - 1; i >= 0; i--) ctx.lineTo(slotX(history.length + i), priceY(forecastPts[i].low));
       ctx.closePath();
-      ctx.fillStyle = COLORS.navyFill;
+      ctx.fillStyle = colors.navyFill;
       ctx.fill();
 
       ctx.save();
       ctx.clip();
-      ctx.strokeStyle = "rgba(27, 54, 93, 0.14)";
+      ctx.strokeStyle = colors.navyHatch;
       ctx.lineWidth = 1;
       for (let hx = forecastZoneX - priceH; hx < width; hx += 9) {
         ctx.beginPath();
@@ -200,7 +286,7 @@ export const PriceVolumeCpChart: React.FC<{
       }
       ctx.restore();
 
-      ctx.strokeStyle = COLORS.navyEdge;
+      ctx.strokeStyle = colors.navyEdge;
       ctx.lineWidth = 1;
       ctx.setLineDash([2, 2]);
       ctx.beginPath();
@@ -213,7 +299,7 @@ export const PriceVolumeCpChart: React.FC<{
       ctx.stroke();
 
       ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = COLORS.navy;
+      ctx.strokeStyle = colors.navy;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(lastX, lastY);
@@ -222,14 +308,14 @@ export const PriceVolumeCpChart: React.FC<{
       ctx.restore();
 
       const endFp = forecastPts[forecastPts.length - 1];
-      ctx.fillStyle = COLORS.navy;
+      ctx.fillStyle = colors.navy;
       ctx.beginPath();
       ctx.arc(slotX(history.length + horizon - 1), priceY(endFp.med), 3.5, 0, Math.PI * 2);
       ctx.fill();
 
       if (width >= 520) {
         ctx.font = FONT_SANS;
-        ctx.fillStyle = COLORS.navy;
+        ctx.fillStyle = colors.navy;
         ctx.textAlign = "right";
         ctx.textBaseline = "bottom";
         ctx.fillText(`Proyeksi H+${horizon}`, width - padR - 4, padT + 14);
@@ -240,7 +326,7 @@ export const PriceVolumeCpChart: React.FC<{
     history.forEach((bar, i) => {
       const cx = Math.round(slotX(i)) + 0.5;
       const isUp = bar.close_price >= bar.open_price;
-      const color = isUp ? COLORS.bull : COLORS.bear;
+      const color = isUp ? colors.bull : colors.bear;
       const yH = priceY(bar.high_price);
       const yL = priceY(bar.low_price);
       const yO = priceY(bar.open_price);
@@ -256,7 +342,7 @@ export const PriceVolumeCpChart: React.FC<{
       ctx.stroke();
 
       if (hollowMode && isUp) {
-        ctx.fillStyle = COLORS.surface;
+        ctx.fillStyle = colors.surface;
         ctx.fillRect(cx - candleW / 2, top, candleW, bh);
         ctx.strokeRect(cx - candleW / 2, top, candleW, bh);
       } else {
@@ -265,7 +351,7 @@ export const PriceVolumeCpChart: React.FC<{
       }
     });
 
-    ctx.strokeStyle = COLORS.axis;
+    ctx.strokeStyle = colors.axis;
     ctx.beginPath();
     ctx.moveTo(padL, padT + priceH + 0.5);
     ctx.lineTo(width - padR, padT + priceH + 0.5);
@@ -276,7 +362,7 @@ export const PriceVolumeCpChart: React.FC<{
     const volY = (v: number) => volTop + volH - (v / (maxVol * 1.12)) * volH;
 
     ctx.font = FONT_SANS;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     ctx.fillText("Volume harian (lembar) dan deteksi anomali", padL, volTop - 4);
@@ -286,12 +372,12 @@ export const PriceVolumeCpChart: React.FC<{
     ctx.textBaseline = "middle";
     [0, maxVol * 0.5, maxVol].forEach((val) => {
       const y = Math.round(volY(val)) + 0.5;
-      ctx.strokeStyle = COLORS.grid;
+      ctx.strokeStyle = colors.grid;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(width - padR, y);
       ctx.stroke();
-      ctx.fillStyle = COLORS.muted;
+      ctx.fillStyle = colors.muted;
       const lbl =
         val >= 1e9 ? `${fmtNum(val / 1e9, 1)} M` : val >= 1e6 ? `${fmtNum(val / 1e6, 0)} jt` : val >= 1e3 ? `${Math.round(val / 1e3)} rb` : "0";
       ctx.fillText(lbl, padL - 8, y);
@@ -304,12 +390,12 @@ export const PriceVolumeCpChart: React.FC<{
       const az = Math.abs(bar.vol_zscore);
       const isBlocked = az >= zBlock;
       const isWarn = !isBlocked && az >= zWarn;
-      ctx.fillStyle = isBlocked ? COLORS.bear : isWarn ? COLORS.warn : bar.close_price >= bar.open_price ? COLORS.bullSoft : COLORS.bearSoft;
+      ctx.fillStyle = isBlocked ? colors.bear : isWarn ? colors.warn : bar.close_price >= bar.open_price ? colors.bullSoft : colors.bearSoft;
       ctx.fillRect(cx - candleW / 2, yTop, candleW, hBar);
 
       if (isBlocked || isWarn) {
         const ty = Math.max(volTop + 4, yTop - 6);
-        ctx.fillStyle = isBlocked ? COLORS.bear : COLORS.warn;
+        ctx.fillStyle = isBlocked ? colors.bear : colors.warn;
         ctx.beginPath();
         ctx.moveTo(cx, ty - 4);
         ctx.lineTo(cx - 3.5, ty + 2);
@@ -319,7 +405,7 @@ export const PriceVolumeCpChart: React.FC<{
       }
     });
 
-    ctx.strokeStyle = COLORS.navy;
+    ctx.strokeStyle = colors.navy;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     history.forEach((bar, i) => {
@@ -330,14 +416,14 @@ export const PriceVolumeCpChart: React.FC<{
     });
     ctx.stroke();
 
-    ctx.strokeStyle = COLORS.axis;
+    ctx.strokeStyle = colors.axis;
     ctx.beginPath();
     ctx.moveTo(padL, volTop + volH + 0.5);
     ctx.lineTo(width - padR, volTop + volH + 0.5);
     ctx.stroke();
 
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const stride = Math.max(6, Math.ceil(totalSlots / (width < 520 ? 4 : 7)));
@@ -345,14 +431,14 @@ export const PriceVolumeCpChart: React.FC<{
       ctx.fillText(fmtShortDate(history[i].trade_date), slotX(i), volTop + volH + 8);
     }
     if (horizon > 0) {
-      ctx.fillStyle = COLORS.navy;
+      ctx.fillStyle = colors.navy;
       ctx.fillText(`H+${horizon}`, slotX(history.length + horizon - 1), volTop + volH + 8);
     }
 
     if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < history.length) {
       const hx = Math.round(slotX(hoverIdx)) + 0.5;
       ctx.save();
-      ctx.strokeStyle = "#334155";
+      ctx.strokeStyle = colors.hoverLine;
       ctx.setLineDash([2, 2]);
       ctx.beginPath();
       ctx.moveTo(hx, padT);
@@ -360,13 +446,13 @@ export const PriceVolumeCpChart: React.FC<{
       ctx.stroke();
       ctx.restore();
     }
-  }, [history, signal, horizon, hollowMode, zBlock, zWarn, hoverIdx, resizeTick]);
+  }, [history, signal, horizon, hollowMode, zBlock, zWarn, hoverIdx, resizeTick, colors]);
 
   const activeBar = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < history.length ? history[hoverIdx] : null;
 
   return (
     <>
-      <div className="chart-readout" aria-live="polite">
+      <div className="chart-readout" id="chart-readout" aria-live="polite">
         {activeBar ? (
           <>
             <strong>{fmtShortDate(activeBar.trade_date)}</strong>
@@ -381,8 +467,9 @@ export const PriceVolumeCpChart: React.FC<{
           <span>Sorot grafik atau tekan panah kiri/kanan untuk menampilkan nilai OHLC, volume, dan Z-score aktual.</span>
         )}
       </div>
-      <div className="canvas-wrap">
+      <div className="canvas-wrap canvas-wrap-price">
         <canvas
+          id="main-price-canvas"
           ref={canvasRef}
           className="canvas-price"
           tabIndex={0}
@@ -407,6 +494,38 @@ export const PriceVolumeCpChart: React.FC<{
           }}
         />
       </div>
+      <details className="chart-data-details">
+        <summary>Lihat data OHLCV numerik (10 sesi terakhir)</summary>
+        <div className="table-scroll">
+          <table className="data-table">
+            <caption className="sr-only">Data OHLCV dan anomali volume untuk sepuluh sesi perdagangan terakhir</caption>
+            <thead>
+              <tr>
+                <th scope="col">Tanggal</th>
+                <th scope="col" className="num">Buka</th>
+                <th scope="col" className="num">Tertinggi</th>
+                <th scope="col" className="num">Terendah</th>
+                <th scope="col" className="num">Tutup</th>
+                <th scope="col" className="num">Volume</th>
+                <th scope="col" className="num">Z-score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.slice(-10).reverse().map((bar) => (
+                <tr key={bar.trade_date}>
+                  <th scope="row">{fmtShortDate(bar.trade_date)}</th>
+                  <td className="num">{fmtIdr(bar.open_price)}</td>
+                  <td className="num">{fmtIdr(bar.high_price)}</td>
+                  <td className="num">{fmtIdr(bar.low_price)}</td>
+                  <td className="num">{fmtIdr(bar.close_price)}</td>
+                  <td className="num">{fmtNum(bar.volume, 0)}</td>
+                  <td className="num">{fmtSigned(bar.vol_zscore)}σ</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </>
   );
 };
@@ -415,6 +534,7 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
   const ref = useRef<HTMLCanvasElement>(null);
   const resizeTick = useResizeTick();
 
+  const colors = useChartColors();
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || data.points.length === 0) return;
@@ -431,9 +551,9 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
     const xPos = (v: number) => padL + ((v - minV) / (maxV - minV)) * plotW;
     const yPos = (v: number) => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
 
-    ctx.strokeStyle = COLORS.grid;
+    ctx.strokeStyle = colors.grid;
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     for (let v = minV; v <= maxV; v += 5) {
       const y = Math.round(yPos(v)) + 0.5;
       const x = Math.round(xPos(v)) + 0.5;
@@ -450,7 +570,7 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
     }
 
     ctx.save();
-    ctx.strokeStyle = COLORS.axis;
+    ctx.strokeStyle = colors.axis;
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = 1.4;
     ctx.beginPath();
@@ -461,7 +581,7 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
 
     // Split CP
     ctx.save();
-    ctx.strokeStyle = COLORS.warn;
+    ctx.strokeStyle = colors.warn;
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -474,15 +594,15 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
     data.points.forEach((p) => {
       const x = xPos(p.target_pct);
       const y = yPos(p.split_cp_pct);
-      ctx.fillStyle = COLORS.surface;
-      ctx.strokeStyle = COLORS.warn;
+      ctx.fillStyle = colors.surface;
+      ctx.strokeStyle = colors.warn;
       ctx.lineWidth = 2;
       ctx.fillRect(x - 4, y - 4, 8, 8);
       ctx.strokeRect(x - 4, y - 4, 8, 8);
     });
 
     // Sliding-Window CP
-    ctx.strokeStyle = COLORS.navy;
+    ctx.strokeStyle = colors.navy;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     data.points.forEach((p, i) => {
@@ -491,17 +611,17 @@ export const CalibrationCurveChart: React.FC<{ data: CalibrationResponse }> = ({
     });
     ctx.stroke();
     data.points.forEach((p) => {
-      ctx.fillStyle = COLORS.navy;
+      ctx.fillStyle = colors.navy;
       ctx.beginPath();
       ctx.arc(xPos(p.target_pct), yPos(p.sliding_cp_pct), 4.5, 0, Math.PI * 2);
       ctx.fill();
     });
 
     ctx.font = FONT_SANS;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "center";
     ctx.fillText("Target cakupan teoretis (1 − α)", padL + plotW / 2, height - 12);
-  }, [data, resizeTick]);
+  }, [data, resizeTick, colors]);
 
   return <canvas ref={ref} className="canvas-md" aria-label="Kurva kalibrasi cakupan empiris Split CP dan Sliding-Window CP" />;
 };
@@ -510,6 +630,7 @@ export const NonconformityHistChart: React.FC<{ residuals: number[]; alpha: numb
   const ref = useRef<HTMLCanvasElement>(null);
   const resizeTick = useResizeTick();
 
+  const colors = useChartColors();
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || residuals.length === 0) return;
@@ -538,9 +659,9 @@ export const NonconformityHistChart: React.FC<{ residuals: number[]; alpha: numb
     const xPos = (val: number) => padL + (Math.min(maxBin, val) / maxBin) * plotW;
     const yPos = (c: number) => padT + plotH - (c / (maxCount * 1.12)) * plotH;
 
-    ctx.strokeStyle = COLORS.grid;
+    ctx.strokeStyle = colors.grid;
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     [0, Math.round(maxCount / 2), maxCount].forEach((c) => {
       const y = Math.round(yPos(c)) + 0.5;
       ctx.beginPath();
@@ -556,12 +677,12 @@ export const NonconformityHistChart: React.FC<{ residuals: number[]; alpha: numb
     counts.forEach((c, i) => {
       const start = i * binSize;
       const y = yPos(c);
-      ctx.fillStyle = start >= qHat ? "rgba(166, 38, 38, 0.58)" : "rgba(27, 54, 93, 0.68)";
+      ctx.fillStyle = start >= qHat ? colors.barQ : colors.barOther;
       ctx.fillRect(padL + i * barW + 1, y, Math.max(1, barW - 2), Math.max(0, padT + plotH - y));
     });
 
     const qx = Math.round(xPos(qHat)) + 0.5;
-    ctx.strokeStyle = COLORS.bear;
+    ctx.strokeStyle = colors.bear;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(qx, padT - 4);
@@ -569,13 +690,13 @@ export const NonconformityHistChart: React.FC<{ residuals: number[]; alpha: numb
     ctx.stroke();
 
     ctx.font = FONT_SANS;
-    ctx.fillStyle = COLORS.bear;
+    ctx.fillStyle = colors.bear;
     ctx.textAlign = qx > width - 140 ? "right" : "left";
     ctx.textBaseline = "bottom";
     ctx.fillText(`q̂(α=${fmtNum(alpha, 2)}) = ±${fmtNum(qHat, 2)}%`, qx + (qx > width - 140 ? -6 : 6), padT + 4);
 
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (let i = 0; i <= 4; i++) {
@@ -584,7 +705,7 @@ export const NonconformityHistChart: React.FC<{ residuals: number[]; alpha: numb
     }
     ctx.font = FONT_SANS;
     ctx.fillText("Skor nonconformity OOS |y − ŷ|", padL + plotW / 2, height - 12);
-  }, [residuals, alpha, resizeTick]);
+  }, [residuals, alpha, resizeTick, colors]);
 
   return <canvas ref={ref} className="canvas-md" aria-label="Histogram skor nonconformity residual model OOS" />;
 };
@@ -598,6 +719,7 @@ export const AnomalyScatterChart: React.FC<{
   const ref = useRef<HTMLCanvasElement>(null);
   const resizeTick = useResizeTick();
 
+  const colors = useChartColors();
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || events.length === 0) return;
@@ -620,16 +742,16 @@ export const AnomalyScatterChart: React.FC<{
 
     const xb = xPos(Math.min(xMax, Math.max(xMin, zBlock)));
     const xw = xPos(Math.min(xMax, Math.max(xMin, zWarn)));
-    ctx.fillStyle = "rgba(166, 38, 38, 0.06)";
+    ctx.fillStyle = colors.bearZone;
     ctx.fillRect(xb, padT, width - padR - xb, plotH);
     if (xb > xw) {
-      ctx.fillStyle = "rgba(150, 90, 6, 0.06)";
+      ctx.fillStyle = colors.warnZone;
       ctx.fillRect(xw, padT, xb - xw, plotH);
     }
 
-    ctx.strokeStyle = COLORS.grid;
+    ctx.strokeStyle = colors.grid;
     ctx.font = FONT_MONO;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     const yS = niceSteps(0, yMax, 4);
     yS.ticks.forEach((yv) => {
       if (yv < 0 || yv > yMax) return;
@@ -657,12 +779,12 @@ export const AnomalyScatterChart: React.FC<{
 
     ctx.save();
     ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = COLORS.warn;
+    ctx.strokeStyle = colors.warn;
     ctx.beginPath();
     ctx.moveTo(xw, padT);
     ctx.lineTo(xw, padT + plotH);
     ctx.stroke();
-    ctx.strokeStyle = COLORS.bear;
+    ctx.strokeStyle = colors.bear;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(xb, padT);
@@ -671,7 +793,7 @@ export const AnomalyScatterChart: React.FC<{
     ctx.restore();
 
     ctx.font = FONT_SANS;
-    ctx.fillStyle = COLORS.bear;
+    ctx.fillStyle = colors.bear;
     ctx.textAlign = "right";
     ctx.textBaseline = "top";
     ctx.fillText(`Blokir ≥ ${fmtNum(zBlock, 1)}σ`, Math.max(xb - 4, padL + 72), padT + 4);
@@ -684,7 +806,7 @@ export const AnomalyScatterChart: React.FC<{
       const warn = !blocked && (Math.abs(ev.vol_zscore_20) >= zWarn || ev.iforest_score >= Math.max(0.35, ifBlock - 0.15));
 
       if (blocked) {
-        ctx.fillStyle = COLORS.bear;
+        ctx.fillStyle = colors.bear;
         ctx.beginPath();
         ctx.moveTo(x, y - 5.5);
         ctx.lineTo(x - 5, y + 4);
@@ -692,7 +814,7 @@ export const AnomalyScatterChart: React.FC<{
         ctx.closePath();
         ctx.fill();
       } else if (warn) {
-        ctx.fillStyle = COLORS.warn;
+        ctx.fillStyle = colors.warn;
         ctx.beginPath();
         ctx.moveTo(x, y - 4.5);
         ctx.lineTo(x + 4.5, y);
@@ -701,7 +823,7 @@ export const AnomalyScatterChart: React.FC<{
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.fillStyle = ev.is_bank ? COLORS.navy : "rgba(100,116,139,0.52)";
+        ctx.fillStyle = ev.is_bank ? colors.navy : colors.dotNeutral;
         ctx.beginPath();
         ctx.arc(x, y, 3.8, 0, Math.PI * 2);
         ctx.fill();
@@ -710,7 +832,7 @@ export const AnomalyScatterChart: React.FC<{
       if ((blocked || warn) && labeled < 14) {
         labeled++;
         ctx.font = FONT_MONO;
-        ctx.fillStyle = COLORS.ink;
+        ctx.fillStyle = colors.ink;
         ctx.textAlign = x > width - 85 ? "right" : "left";
         ctx.textBaseline = "middle";
         ctx.fillText(ev.ticker, x + (x > width - 85 ? -7 : 7), y - 2);
@@ -718,10 +840,10 @@ export const AnomalyScatterChart: React.FC<{
     });
 
     ctx.font = FONT_SANS;
-    ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = colors.muted;
     ctx.textAlign = "center";
     ctx.fillText("Z-score volume harian (lagged MA20)", padL + plotW / 2, height - 12);
-  }, [events, zBlock, zWarn, ifBlock, resizeTick]);
+  }, [events, zBlock, zWarn, ifBlock, resizeTick, colors]);
 
   return <canvas ref={ref} className="canvas-md" aria-label="Diagram sebar Z-score volume vs perubahan harga harian" />;
 };
@@ -734,6 +856,7 @@ export const EquityDrawdownCharts: React.FC<{
   const ddRef = useRef<HTMLCanvasElement>(null);
   const resizeTick = useResizeTick();
 
+  const colors = useChartColors();
   useEffect(() => {
     const eqC = eqRef.current;
     const ddC = ddRef.current;
@@ -741,12 +864,12 @@ export const EquityDrawdownCharts: React.FC<{
 
     const hasFullSys = series.some((p) => p.full_sys !== null && p.full_sys !== undefined);
     const meta = [
-      ...(hasFullSys ? [{ key: "full_sys", color: COLORS.navy, w: 2.5, dash: [] as number[] }] : []),
-      { key: "xgb_cp_vol", color: hasFullSys ? "#334155" : COLORS.navy, w: hasFullSys ? 1.8 : 2.3, dash: hasFullSys ? [6, 2] : ([] as number[]) },
-      { key: "xgb_cp", color: COLORS.bull, w: 1.7, dash: [] as number[] },
-      { key: "xgb_vol", color: COLORS.teal, w: 1.5, dash: [4, 2] },
-      { key: "xgb_only", color: COLORS.warn, w: 1.5, dash: [6, 3] },
-      { key: "ihsg_idx", color: COLORS.slate, w: 1.4, dash: [2, 3] },
+      ...(hasFullSys ? [{ key: "full_sys", color: colors.navy, w: 2.5, dash: [] as number[] }] : []),
+      { key: "xgb_cp_vol", color: hasFullSys ? colors.hoverLine : colors.navy, w: hasFullSys ? 1.8 : 2.3, dash: hasFullSys ? [6, 2] : ([] as number[]) },
+      { key: "xgb_cp", color: colors.bull, w: 1.7, dash: [] as number[] },
+      { key: "xgb_vol", color: colors.teal, w: 1.5, dash: [4, 2] },
+      { key: "xgb_only", color: colors.warn, w: 1.5, dash: [6, 3] },
+      { key: "ihsg_idx", color: colors.slate, w: 1.4, dash: [2, 3] },
     ];
 
     const eq = setupCanvas(eqC);
@@ -777,9 +900,9 @@ export const EquityDrawdownCharts: React.FC<{
     const xPos = (i: number) => padL + (i / Math.max(1, series.length - 1)) * plotW;
     const yPos = (v: number) => padT + plotH - ((v - eScale.min) / (eScale.max - eScale.min)) * plotH;
 
-    eq.ctx.strokeStyle = COLORS.grid;
+    eq.ctx.strokeStyle = colors.grid;
     eq.ctx.font = FONT_MONO;
-    eq.ctx.fillStyle = COLORS.muted;
+    eq.ctx.fillStyle = colors.muted;
     eScale.ticks.forEach((t) => {
       const y = Math.round(yPos(t)) + 0.5;
       eq.ctx.beginPath();
@@ -838,9 +961,9 @@ export const EquityDrawdownCharts: React.FC<{
     const ddx = (i: number) => padL + (i / Math.max(1, series.length - 1)) * ddPlotW;
     const ddy = (v: number) => ddPadT + ddH - ((v - ddScale.min) / (0 - ddScale.min)) * ddH;
 
-    dd.ctx.strokeStyle = COLORS.grid;
+    dd.ctx.strokeStyle = colors.grid;
     dd.ctx.font = FONT_MONO;
-    dd.ctx.fillStyle = COLORS.muted;
+    dd.ctx.fillStyle = colors.muted;
     ddScale.ticks.filter((t) => t <= 0.1).forEach((t) => {
       const y = Math.round(ddy(t)) + 0.5;
       dd.ctx.beginPath();
@@ -872,17 +995,17 @@ export const EquityDrawdownCharts: React.FC<{
     for (let i = 0; i < series.length; i += stride) {
       dd.ctx.fillText(series[i].trade_date.slice(0, 7), ddx(i), ddPadT + ddH + 8);
     }
-  }, [series, active, resizeTick]);
+  }, [series, active, resizeTick, colors]);
 
   return (
     <>
-      <div className="canvas-wrap">
+      <div className="canvas-wrap canvas-wrap-eq">
         <canvas ref={eqRef} className="canvas-md" aria-label="Kurva ekuitas walk-forward ablation study" />
       </div>
       <div className="panel-head" style={{ borderTop: "1px solid var(--border)", paddingTop: 10, paddingBottom: 6 }}>
         <h3 className="panel-title" style={{ fontSize: 13 }}>Underwater drawdown (%)</h3>
       </div>
-      <div className="canvas-wrap">
+      <div className="canvas-wrap canvas-wrap-dd">
         <canvas ref={ddRef} className="canvas-sm" aria-label="Grafik drawdown kumulatif ablation study" />
       </div>
     </>

@@ -34,11 +34,13 @@ def test_init_db_records_portfolio_migration_and_table(monkeypatch, tmp_path):
         sig_cols = {r["name"] for r in conn.execute("PRAGMA table_info(signals)").fetchall()}
         ser_cols = {r["name"] for r in conn.execute("PRAGMA table_info(backtest_series)").fetchall()}
         abl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(ablation_metrics)").fetchall()}
+        event_cols = {r["name"] for r in conn.execute("PRAGMA table_info(market_events)").fetchall()}
 
-    assert row["version"] == 4
+    assert row["version"] == 6
     assert table is not None
     assert bs_table is not None
     assert "drift_recent" in sig_cols
     assert "full_sys" in ser_cols
     assert "profit_factor" in abl_cols
     assert "capacity_rejected" in abl_cols
+    assert "description" in event_cols

@@ -18,8 +18,12 @@ export const DataStatusBanner: React.FC<{ meta: MetaResponse | null }> = ({ meta
   const staleMin = meta.data?.stale_minutes;
   const sessionLabel = meta.market_status?.label ?? "Status bursa tidak tersedia";
   const wibTime = meta.market_status?.wib_time;
+  const isDegraded = meta.data?.degraded === true;
+  const degradedReason = meta.data?.sync?.provider_fallback
+    ? `fallback provider ${meta.data.sync.requested_provider} → ${meta.data.source ?? "sumber tidak tercatat"}`
+    : meta.data?.sync_status ?? "status tidak diketahui";
 
-  const isStale = freshness === "stale" || freshness === "missing";
+  const isStale = freshness === "stale" || freshness === "missing" || isDegraded;
   const isDelayed = freshness === "delayed_or_weekend";
 
   return (
@@ -45,11 +49,17 @@ export const DataStatusBanner: React.FC<{ meta: MetaResponse | null }> = ({ meta
     >
       <span>
         <strong>{sessionLabel}</strong>
-        {wibTime ? ` (${wibTime})` : ""} | Sumber: {meta.data?.source ?? "Yahoo Finance"} (tanpa Level-2/orderbook resmi BEI)
+        {wibTime ? ` (${wibTime})` : ""} | Sumber: {meta.data?.source ?? "Belum tercatat"} (tanpa Level-2/orderbook resmi BEI)
       </span>
       <span className="mono">
         {latestDate ? `Data terakhir: ${fmtFullDate(latestDate)} (${formatAge(staleMin)})` : "Data belum disinkronkan"}
-        {isStale ? " — DATA STALE" : isDelayed ? " — DELAYED / AKHIR PEKAN" : " — EOD TERKINI"}
+        {isDegraded
+          ? ` — DATA TERDEGRADASI (${degradedReason})`
+          : isStale
+          ? " — DATA STALE"
+          : isDelayed
+          ? " — DELAYED / AKHIR PEKAN"
+          : " — EOD TERKINI"}
       </span>
     </div>
   );

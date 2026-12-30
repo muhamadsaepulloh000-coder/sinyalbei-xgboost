@@ -1,15 +1,20 @@
 """Calibration, ADWIN monitoring, degradation alarms, and Ablation robustness API routes."""
 
 import math
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
+from ...core.security import AuthPrincipal, enforce_rate_limit, require_role
 from ...data.repository import get_conn, get_latest_completed_run
 
 router = APIRouter()
 
 
 @router.get("/api/calibration")
-def get_calibration():
+def get_calibration(
+    request: Request,
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
+):
+    enforce_rate_limit(request, key_prefix="calibration")
     latest = get_latest_completed_run()
     if not latest:
         return {"run_id": None, "points": [], "residuals": [], "adwin_events": [], "summary": {}}
@@ -51,7 +56,11 @@ def get_calibration():
 
 
 @router.get("/api/ablation")
-def get_ablation():
+def get_ablation(
+    request: Request,
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
+):
+    enforce_rate_limit(request, key_prefix="ablation")
     latest = get_latest_completed_run()
     if not latest:
         return {"run_id": None, "metrics": [], "series": [], "trades": [], "sensitivity": [], "robustness": {}}

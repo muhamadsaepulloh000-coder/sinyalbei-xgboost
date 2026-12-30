@@ -117,8 +117,25 @@ def run_sync_job(job_id: str, req: SyncRequest) -> None:
             ),
         )
         metrics.record_job_duration("sync", time.monotonic() - t0)
-        record_job_event(job_id, f"Selesai: {result['ok_count']}/{result['total_requested']} emiten.", status="completed")
-        update_job(job_id, status="completed", progress=result["total_requested"], total=result["total_requested"], result=result)
+        outcome_status = result.get("status", "completed")
+        if outcome_status not in ("completed", "partial", "failed"):
+            raise ValueError(f"Status hasil sinkronisasi tidak dikenal: {outcome_status!r}")
+        message = (
+            f"Sinkronisasi {outcome_status}: {result['ok_count']}/{result['total_requested']} emiten."
+        )
+        record_job_event(job_id, message, status=outcome_status)
+        update_job(
+            job_id,
+            status=outcome_status,
+            progress=result["total_requested"],
+            total=result["total_requested"],
+            result=result,
+            error=(
+                result.get("ihsg_error") or "Tidak ada emiten atau indeks yang berhasil disinkronkan."
+                if outcome_status == "failed"
+                else None
+            ),
+        )
     except Exception as exc:
         log_event("sync_job_failed", job_id=job_id, error=str(exc), level="ERROR")
         record_job_event(job_id, f"Gagal: {exc}", status="failed")
@@ -151,7 +168,17 @@ def run_train_job(job_id: str, req: TrainRequest) -> None:
             ),
         )
         metrics.record_job_duration("train", time.monotonic() - t0)
-        record_job_event(job_id, f"Training selesai: {result['tickers_trained']} emiten.", status="completed")
+        promotion = result.get("promotion", {})
+        promotion_note = (
+            "model dipromosikan"
+            if promotion.get("promote")
+            else f"model tetap kandidat ({promotion.get('reason', 'bukti belum cukup')})"
+        )
+        record_job_event(
+            job_id,
+            f"Training selesai: {result['tickers_trained']} emiten; {promotion_note}.",
+            status="completed",
+        )
         update_job(job_id, status="completed", progress=result["tickers_trained"], total=result["tickers_trained"], result=result)
     except Exception as exc:
         log_event("train_job_failed", job_id=job_id, error=str(exc), level="ERROR")

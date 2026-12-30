@@ -2,10 +2,12 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
+from ...core.logging_config import log_event
 from ...core.metrics import metrics
-from ...data.quality import compute_stale_minutes, get_idx_market_status, get_quality_summary
+from ...core.security import AuthPrincipal, enforce_rate_limit, require_role
+from ...data.quality import get_idx_market_status, get_persisted_data_state
 from ...data.repository import get_conn, get_latest_completed_run
 from ...domain.universe import IHSG_SYMBOL
 from ...jobs.worker import get_task_state
@@ -14,37 +16,48 @@ router = APIRouter()
 
 
 @router.get("/api/health")
-def health():
+def health(request: Request):
+    enforce_rate_limit(request, key_prefix="health")
     migration_version = 0
     latest_trade_date = None
-    dq_summary = {}
+    database_available = True
     try:
         with get_conn() as conn:
             row = conn.execute("SELECT MAX(version) AS version FROM schema_migrations").fetchone()
             migration_version = int(row["version"] or 0)
             dt_row = conn.execute("SELECT MAX(trade_date) AS dt FROM daily_ohlcv").fetchone()
             latest_trade_date = dt_row["dt"] if dt_row else None
-        dq_summary = get_quality_summary()
-    except Exception:
-        migration_version = 0
+        data_state = get_persisted_data_state(latest_trade_date)
+    except Exception as exc:
+        database_available = False
+        data_state = {
+            "source": None,
+            "latest_trade_date": None,
+            "stale_minutes": None,
+            "freshness_status": "unknown",
+            "degraded": True,
+            "sync_status": "unknown",
+            "last_sync_at": None,
+            "sync": {"job_status": "unknown", "status": "unknown"},
+            "quality": {},
+        }
+        log_event("health_data_unavailable", error=str(exc), level="ERROR")
 
-    stale_minutes, freshness_status = compute_stale_minutes(latest_trade_date)
-    if stale_minutes is not None:
-        metrics.set_gauge("data_stale_minutes", float(stale_minutes))
+    if data_state["stale_minutes"] is not None:
+        metrics.set_gauge("data_stale_minutes", float(data_state["stale_minutes"]))
 
     return {
-        "status": "ok",
+        "status": "ok" if database_available and not data_state["degraded"] else "degraded",
         "time": datetime.now(timezone.utc).isoformat(),
-        "database": {"migration_version": migration_version},
+        "database": {
+            "status": "available" if database_available else "unavailable",
+            "migration_version": migration_version,
+        },
         "market_status": get_idx_market_status(),
         "data": {
-            "source": "Yahoo Finance",
+            **data_state,
             "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
             "disclosure": "Data freshness and source limits must be shown with each decision.",
-            "latest_trade_date": latest_trade_date,
-            "stale_minutes": stale_minutes,
-            "freshness_status": freshness_status,
-            "quality": dq_summary,
         },
         "metrics_summary": {
             "requests_total": metrics.snapshot()["requests_total"],
@@ -54,7 +67,11 @@ def health():
 
 
 @router.get("/api/meta")
-def get_meta():
+def get_meta(
+    request: Request,
+    _principal: AuthPrincipal = Depends(require_role("viewer")),
+):
+    enforce_rate_limit(request, key_prefix="meta")
     with get_conn() as conn:
         total_issuers = conn.execute("SELECT COUNT(*) FROM issuers").fetchone()[0]
         synced_issuers = conn.execute("SELECT COUNT(*) FROM issuers WHERE row_count > 0").fetchone()[0]
@@ -80,7 +97,7 @@ def get_meta():
         ihsg_info = {"date": cur["trade_date"], "close": round(cur["close_price"], 2), "change_pct": round(chg, 2)}
         latest_date = cur["trade_date"]
 
-    stale_minutes, freshness_status = compute_stale_minutes(latest_date)
+    data_state = get_persisted_data_state(latest_date)
     latest_run = get_latest_completed_run()
     task = get_task_state()
 
@@ -100,12 +117,9 @@ def get_meta():
         "latest_run": latest_run,
         "task": task,
         "data": {
-            "source": "Yahoo Finance",
+            **data_state,
             "license": "Delayed/free data; no paid Level-2 or licensed order-flow data.",
             "freshness": "Validate latest trade_date before using a signal.",
-            "latest_trade_date": latest_date,
-            "stale_minutes": stale_minutes,
-            "freshness_status": freshness_status,
         },
         "disclaimer": (
             "Sistem bersifat riset akademis dan pendukung keputusan (decision-support), bukan penasihat investasi "

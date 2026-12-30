@@ -1,0 +1,10 @@
+/*
+ * Tailwind v4 utility layer.
+ *
+ * The existing token/component CSS remains the source of truth for the
+ * established application shell. Preflight is intentionally omitted so the
+ * current pages keep their semantics and spacing while new StockScope
+ * surfaces can opt into utility classes incrementally.
+ */
+@import "tailwindcss/theme.css";
+@import "tailwindcss/utilities.css";
