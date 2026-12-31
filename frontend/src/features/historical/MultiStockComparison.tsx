@@ -13,7 +13,7 @@ import { THEME_CHANGE_EVENT } from "../../theme";
 import type { HistoryInterval, HistoryRecord } from "../../types";
 
 const DEFAULT_PEERS = ["BBCA", "BBRI", "BMRI", "BBNI", "BRIS", "BNGA"] as const;
-const SERIES_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#a78bfa", "#f43f5e"];
+const SERIES_COLORS = ["#00d5ff", "#286bff", "#a020f0", "#e000ff", "#f0b90b"];
 
 interface MultiStockComparisonProps {
   baseTicker: string;

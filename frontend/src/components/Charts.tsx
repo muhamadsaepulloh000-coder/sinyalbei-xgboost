@@ -30,29 +30,29 @@ interface ChartColors {
 }
 
 const FALLBACK_COLORS: ChartColors = {
-  ink: "#e9eff7",
-  muted: "#9fb0c5",
-  grid: "rgba(148, 163, 184, 0.16)",
-  axis: "#3c4d66",
-  surface: "#0e1522",
-  navy: "#6ea8fe",
-  navyFill: "rgba(110, 168, 254, 0.16)",
-  navyEdge: "rgba(110, 168, 254, 0.5)",
-  navyHatch: "rgba(110, 168, 254, 0.12)",
-  bull: "#34d399",
-  bullSoft: "rgba(52, 211, 153, 0.45)",
-  bear: "#f87171",
-  bearSoft: "rgba(248, 113, 113, 0.42)",
-  warn: "#fbbf24",
-  slate: "#94a3b8",
-  teal: "#22d3ee",
-  forecastZone: "rgba(148, 163, 184, 0.08)",
-  hoverLine: "#94a3b8",
-  bearZone: "rgba(248, 113, 113, 0.08)",
-  warnZone: "rgba(251, 191, 36, 0.07)",
-  barQ: "rgba(248, 113, 113, 0.6)",
-  barOther: "rgba(110, 168, 254, 0.65)",
-  dotNeutral: "rgba(148, 163, 184, 0.55)",
+  ink: "#f5f7fa",
+  muted: "#a1a8b3",
+  grid: "rgba(161, 168, 179, 0.1)",
+  axis: "#2a3648",
+  surface: "#0a0d12",
+  navy: "#00d5ff",
+  navyFill: "rgba(0, 213, 255, 0.14)",
+  navyEdge: "rgba(0, 213, 255, 0.55)",
+  navyHatch: "rgba(40, 107, 255, 0.16)",
+  bull: "#16c784",
+  bullSoft: "rgba(22, 199, 132, 0.42)",
+  bear: "#ea3943",
+  bearSoft: "rgba(234, 57, 67, 0.42)",
+  warn: "#f0b90b",
+  slate: "#a1a8b3",
+  teal: "#00d5ff",
+  forecastZone: "rgba(0, 213, 255, 0.06)",
+  hoverLine: "#a1a8b3",
+  bearZone: "rgba(234, 57, 67, 0.08)",
+  warnZone: "rgba(240, 185, 11, 0.07)",
+  barQ: "rgba(234, 57, 67, 0.6)",
+  barOther: "rgba(40, 107, 255, 0.62)",
+  dotNeutral: "rgba(161, 168, 179, 0.5)",
 };
 
 function readChartColors(): ChartColors {
@@ -105,8 +105,8 @@ function useChartColors(): ChartColors {
   return colors;
 }
 
-const FONT_SANS = '12px "IBM Plex Sans", "Segoe UI", system-ui, sans-serif';
-const FONT_MONO = '11px "IBM Plex Mono", "Cascadia Mono", Consolas, monospace';
+const FONT_SANS = '12px "Inter", "Geist", "Segoe UI", system-ui, sans-serif';
+const FONT_MONO = '11px "JetBrains Mono", "IBM Plex Mono", Consolas, monospace';
 
 function setupCanvas(canvas: HTMLCanvasElement) {
   const rect = canvas.getBoundingClientRect();

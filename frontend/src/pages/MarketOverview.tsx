@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useApp } from "../app-context";
 import { api, fmtNum, fmtIdr, fmtSigned } from "../api";
 import { Table } from "../components/Table";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { DataStatusBanner } from "../features/data-status/DataStatusBanner";
 import {
   beginResourceRequest,
@@ -147,7 +148,12 @@ export const MarketOverview: React.FC = () => {
           <div className="panel-body">
             <Table
               columns={[
-                { key: "ticker", label: "Emiten", width: "120px" },
+                { key: "ticker", label: "Emiten", width: "140px", render: (v, row) => (
+                  <span className="ticker-with-logo">
+                    <CompanyLogo ticker={String(v)} name={(row as { company_name?: string }).company_name} size={22} />
+                    <span className="mono">{String(v)}</span>
+                  </span>
+                ) },
                 { key: "change_pct", label: "Perubahan 1 hari", align: "right", render: (v) => {
                   const value = v as number;
                   return <span className={getMarketChangeClassName(value)}>{fmtSigned(value, 2)}%</span>;
@@ -171,7 +177,12 @@ export const MarketOverview: React.FC = () => {
           <div className="panel-body">
             <Table
               columns={[
-                { key: "ticker", label: "Emiten", width: "120px" },
+                { key: "ticker", label: "Emiten", width: "140px", render: (v, row) => (
+                  <span className="ticker-with-logo">
+                    <CompanyLogo ticker={String(v)} name={(row as { company_name?: string }).company_name} size={22} />
+                    <span className="mono">{String(v)}</span>
+                  </span>
+                ) },
                 { key: "change_pct", label: "Perubahan 1 hari", align: "right", render: (v) => {
                   const value = v as number;
                   return <span className={getMarketChangeClassName(value)}>{fmtSigned(value, 2)}%</span>;
@@ -199,7 +210,12 @@ export const MarketOverview: React.FC = () => {
           <div className="panel-body">
             <Table
               columns={[
-                { key: "ticker", label: "Emiten", width: "120px" },
+                { key: "ticker", label: "Emiten", width: "140px", render: (v, row) => (
+                  <span className="ticker-with-logo">
+                    <CompanyLogo ticker={String(v)} name={(row as { company_name?: string }).company_name} size={22} />
+                    <span className="mono">{String(v)}</span>
+                  </span>
+                ) },
                 { key: "volume", label: "Volume (lembar)", align: "right", render: (v) => fmtNum(v as number, 0) },
                 { key: "change_pct", label: "Perubahan 1 hari", align: "right", render: (v) => {
                   const value = v as number;

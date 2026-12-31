@@ -3,6 +3,7 @@ import { useApp, api } from "../app-context";
 import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
 import { Table } from "../components/Table";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { fmtNum, fmtSigned, fmtIdr } from "../api";
 import { BANK_CATEGORY_ORDER, classifyBankCategory, type BankCategory } from "../bank-picker-options";
 
@@ -135,7 +136,8 @@ export const TradingSignals: React.FC = () => {
           <Table
             columns={[
               { key: "ticker", label: "Emiten", width: "100px", render: (v, row) => (
-                <div className="flex items-center gap-1">
+                <div className="ticker-with-logo" style={{ gap: 6 }}>
+                  <CompanyLogo ticker={String(v)} name={row.company_name} size={22} />
                   <span className="mono font-semibold">{v}</span>
                   {row.is_bank === 1 && <Badge kind="neutral" label="Bank" className="text-[0.65em]" />}
                 </div>

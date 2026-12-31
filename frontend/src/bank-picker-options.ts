@@ -23,14 +23,14 @@ export const BANK_CATEGORY_ORDER: readonly BankCategory[] = [
 
 /** Neon accent per bank group — used on glossy-black buttons (dark mode). */
 export const BANK_CATEGORY_NEON: Record<BankCategory, string> = {
-  "KBMI 4": "#22d3ee",
-  "KBMI 3": "#a78bfa",
-  "KBMI 2": "#60a5fa",
-  "KBMI 1": "#34d399",
-  "Bank Digital": "#f472b6",
-  "Bank Syariah": "#fbbf24",
-  BPD: "#2dd4bf",
-  "Bank Lainnya": "#94a3b8",
+  "KBMI 4": "#00d5ff",
+  "KBMI 3": "#a020f0",
+  "KBMI 2": "#286bff",
+  "KBMI 1": "#16c784",
+  "Bank Digital": "#e000ff",
+  "Bank Syariah": "#f0b90b",
+  BPD: "#00d5ff",
+  "Bank Lainnya": "#a1a8b3",
 };
 
 export const BANK_CATEGORY_DESC: Record<BankCategory, string> = {

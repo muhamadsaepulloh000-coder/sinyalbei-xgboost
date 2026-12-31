@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Building2, ChevronDown, ChevronUp, Search } from "lucide-react";
 import { fmtPrice } from "../../api";
+import { CompanyLogo } from "../../components/CompanyLogo";
 import {
   BANK_CATEGORY_NEON,
   groupBanksByCategory,
@@ -108,7 +109,7 @@ export const BankDirectoryPanel: React.FC<BankDirectoryPanelProps> = ({
           role="tab"
           aria-selected={selectedCategory === "ALL"}
           className={`ss-bank-cat-pill ${selectedCategory === "ALL" ? "is-active" : ""}`}
-          style={{ "--neon": "#7dd3fc" } as React.CSSProperties}
+          style={{ "--neon": "#00d5ff" } as React.CSSProperties}
           onClick={() => {
             setSelectedCategory("ALL");
             setExpanded(true);
@@ -167,7 +168,10 @@ export const BankDirectoryPanel: React.FC<BankDirectoryPanelProps> = ({
                         onClick={() => onSelectTicker(bank.ticker)}
                       >
                         <div className="ss-bank-chip-top">
-                          <span className="mono ss-bank-chip-ticker">{bank.ticker}</span>
+                          <span className="ticker-with-logo" style={{ gap: 6 }}>
+                            <CompanyLogo ticker={bank.ticker} name={bank.company_name} size={20} />
+                            <span className="mono ss-bank-chip-ticker">{bank.ticker}</span>
+                          </span>
                           <span className="ss-bank-chip-tags">
                             {bank.is_lq45 && <i className="ss-mini-tag is-lq45">LQ45</i>}
                             {!bank.has_ohlcv && <i className="ss-mini-tag is-nodata">No OHLCV</i>}

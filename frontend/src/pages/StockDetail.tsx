@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useApp, api } from "../app-context";
 import { Badge } from "../components/Badge";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { PriceVolumeCpChart } from "../components/Charts";
 import { DecisionIntelPanel } from "../features/decision-intel/DecisionIntelPanel";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -144,22 +145,35 @@ export const StockDetail: React.FC = () => {
   return (
     <div className="page">
       <div className="page-header">
-        <div>
-          <h1>{issuer?.ticker ?? selectedTicker ?? "—"}</h1>
-          <p>{issuer?.company_name ?? ""}</p>
+        <div className="ticker-with-logo">
+          <CompanyLogo
+            ticker={issuer?.ticker ?? selectedTicker}
+            name={issuer?.company_name}
+            size={42}
+            loading="eager"
+          />
+          <div>
+            <h1>{issuer?.ticker ?? selectedTicker ?? "—"}</h1>
+            <p>{issuer?.company_name ?? ""}</p>
+          </div>
         </div>
       </div>
 
       {/* Ticker identity */}
       {issuer && (
         <div className="inline-note" style={{ marginBottom: 16 }}>
-          <div className="flex items-center gap-2" style={{ marginBottom: 8 }}>
-            {issuer.is_lq45 && <Badge kind="neutral" label="LQ45" />}
-            {issuer.is_bank && <Badge kind="neutral" label="Bank" />}
-          </div>
-          <p className="company-name" style={{ margin: 0 }}>{issuer.company_name}</p>
-          <div className="muted" style={{ fontSize: "12px", marginTop: 4 }}>
-            Sektor: {issuer.sector} | Papan: {issuer.board} | Data: {issuer.row_count} hari
+          <div className="flex items-center gap-3">
+            <CompanyLogo ticker={issuer.ticker} name={issuer.company_name} size={40} loading="eager" />
+            <div>
+              <div className="flex items-center gap-2" style={{ marginBottom: 4 }}>
+                {issuer.is_lq45 && <Badge kind="neutral" label="LQ45" />}
+                {issuer.is_bank && <Badge kind="neutral" label="Bank" />}
+              </div>
+              <p className="company-name" style={{ margin: 0 }}>{issuer.company_name}</p>
+              <div className="muted" style={{ fontSize: "12px", marginTop: 4 }}>
+                Sektor: {issuer.sector} | Papan: {issuer.board} | Data: {issuer.row_count} hari
+              </div>
+            </div>
           </div>
         </div>
       )}

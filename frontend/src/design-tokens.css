@@ -1,13 +1,13 @@
 /* ==========================================================================
-   StockScope Design System — Three-Layer Token Architecture
+   SinyalBEI Design System — Premium Dark Trading Terminal / Neon Financial
    Layer 1: Primitives → Layer 2: Semantic → Layer 3: Component Aliases
-   Primary theme: Deep Obsidian-Navy Dark Terminal
-   Alternate theme: Crisp Institutional Light Mode
+   Primary theme: Deep-black trading terminal with neon cyan/blue accents
+   Alternate theme: Crisp light research mode
    ========================================================================== */
 
 :root {
-  /* Layer 1 — Primitive Tokens (Typography, Spacing, Radius, Motion) */
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Layer 1 — Typography, Spacing, Radius, Motion */
+  --font-sans: "Inter", "Geist", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
   --text-xs: 0.75rem;      /* 12px */
@@ -18,15 +18,15 @@
   --text-2xl: 1.5rem;      /* 24px */
   --text-3xl: 1.875rem;    /* 30px */
 
-  --space-1: 0.25rem;   /* 4px */
-  --space-2: 0.5rem;    /* 8px */
-  --space-3: 0.75rem;   /* 12px */
-  --space-4: 1rem;      /* 16px */
-  --space-5: 1.25rem;   /* 20px */
-  --space-6: 1.5rem;    /* 24px */
-  --space-8: 2rem;      /* 32px */
-  --space-10: 2.5rem;   /* 40px */
-  --space-12: 3rem;     /* 48px */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -42,83 +42,97 @@
   --duration-normal: 220ms;
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* Brand primitives — muted steel/institutional palette (not neon) */
-  --blue-400: #8fb0d9;
-  --blue-500: #6f93c0;
-  --blue-600: #4a6f9e;
-  --blue-700: #3c5c85;
-  --indigo-400: #8f91b8;
-  --emerald-400: #57a88d;
-  --emerald-500: #438a73;
-  --emerald-600: #376f5d;
-  --rose-400: #cc7575;
-  --rose-500: #b06161;
-  --rose-600: #955050;
-  --amber-400: #c9a15c;
-  --amber-500: #ad8747;
-  --amber-600: #8f6e3b;
-  --violet-400: #9590b8;
+  /* Neon accent primitives */
+  --blue-400: #5a90ff;
+  --blue-500: #3f7bff;
+  --blue-600: #286bff;
+  --blue-700: #1f56d6;
+  --indigo-400: #a020f0;
+  --emerald-400: #16c784;
+  --emerald-500: #12b276;
+  --emerald-600: #0f9c68;
+  --rose-400: #ea3943;
+  --rose-500: #d72f39;
+  --rose-600: #b8252e;
+  --amber-400: #f0b90b;
+  --amber-500: #d6a307;
+  --amber-600: #b38a06;
+  --violet-400: #a020f0;
+  --cyan-400: #00d5ff;
+  --magenta-400: #e000ff;
+
+  /* Gradient system — selective use only */
+  --grad-primary: linear-gradient(135deg, #286bff 0%, #00d5ff 100%);
+  --grad-purple: linear-gradient(135deg, #a020f0 0%, #e000ff 100%);
+  --grad-border: linear-gradient(90deg, #a020f0 0%, #286bff 50%, #00d5ff 100%);
+  --grad-card-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 42%);
 }
 
 /* ==========================================================================
-   Dark Theme (Primary — matches StockScope Reference Terminal)
+   Dark Theme (Primary) — Deep-black trading terminal
    ========================================================================== */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Layer 2 — Semantic Surfaces (charcoal-slate, muted) */
-  --paper: #0e1218;
-  --sidebar-bg: #11161d;
-  --header-bg: #121820;
-  --surface: #161d26;
-  --surface-subtle: #1a222d;
-  --surface-elevated: #1f2a37;
-  --surface-active: #263343;
-  --border: #283646;
-  --border-strong: #3a4d63;
-  --backdrop: rgba(3, 7, 14, 0.72);
+  /* Surfaces */
+  --paper: #050608;
+  --sidebar-bg: #080a0f;
+  --header-bg: #0a0d12;
+  --surface: #11151d;
+  --surface-subtle: #0a0d12;
+  --surface-elevated: #151b25;
+  --surface-active: #1a2331;
+  --border: #1c2330;
+  --border-strong: #2a3648;
+  --backdrop: rgba(0, 0, 0, 0.72);
 
-  /* Ink */
-  --ink: #e4e9f0;
-  --ink-secondary: #b6c1ce;
-  --ink-muted: #7f8c9c;
+  /* Typography colors */
+  --ink: #f5f7fa;
+  --ink-secondary: #a1a8b3;
+  --ink-muted: #687385;
 
-  /* Brand & Accent — muted steel blue (institutional, not neon) */
-  --navy: var(--blue-600);
-  --navy-hover: var(--blue-500);
+  /* Neon accents */
+  --navy: #286bff;
+  --navy-hover: #3f7bff;
   --on-navy: #ffffff;
-  --navy-soft: rgba(74, 111, 158, 0.22);
-  --navy-glow: rgba(74, 111, 158, 0.14);
-  --accent: var(--blue-400);
-  --accent-soft: rgba(111, 147, 192, 0.16);
+  --navy-soft: rgba(40, 107, 255, 0.16);
+  --navy-glow: rgba(0, 213, 255, 0.14);
+  --accent: #00d5ff;
+  --accent-soft: rgba(0, 213, 255, 0.12);
+  --cyan: #00d5ff;
+  --electric: #286bff;
+  --purple: #a020f0;
+  --magenta: #e000ff;
+  --purple-soft: rgba(160, 32, 240, 0.14);
+  --violet: #a020f0;
+  --violet-bg: rgba(160, 32, 240, 0.12);
+  --violet-border: rgba(160, 32, 240, 0.35);
 
-  /* Semantic Status — desaturated */
-  --bull: var(--emerald-400);
-  --bull-solid: var(--emerald-500);
-  --bull-bg: rgba(67, 138, 115, 0.14);
-  --bull-border: rgba(87, 168, 141, 0.32);
+  /* Financial indicators */
+  --bull: #16c784;
+  --bull-solid: #16c784;
+  --bull-bg: rgba(22, 199, 132, 0.12);
+  --bull-border: rgba(22, 199, 132, 0.35);
 
-  --bear: var(--rose-400);
-  --bear-solid: var(--rose-500);
-  --bear-bg: rgba(176, 97, 97, 0.14);
-  --bear-border: rgba(204, 117, 117, 0.32);
+  --bear: #ea3943;
+  --bear-solid: #ea3943;
+  --bear-bg: rgba(234, 57, 67, 0.12);
+  --bear-border: rgba(234, 57, 67, 0.35);
 
-  --warn: var(--amber-400);
-  --warn-bg: rgba(173, 135, 71, 0.14);
-  --warn-border: rgba(201, 161, 92, 0.32);
+  --warn: #f0b90b;
+  --warn-bg: rgba(240, 185, 11, 0.12);
+  --warn-border: rgba(240, 185, 11, 0.35);
 
-  --violet: var(--violet-400);
-  --violet-bg: rgba(149, 144, 184, 0.14);
-  --violet-border: rgba(149, 144, 184, 0.32);
+  --neutral: #a1a8b3;
+  --ring: rgba(0, 213, 255, 0.45);
 
-  --neutral: #7c8999;
-  --ring: rgba(111, 147, 192, 0.4);
-
-  /* Elevation */
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 14px 32px rgba(0, 0, 0, 0.44);
-  --shadow-blue: 0 4px 14px rgba(74, 111, 158, 0.24);
+  /* Elevation & restrained neon glow */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-blue: 0 0 0 1px rgba(40, 107, 255, 0.35), 0 0 22px rgba(0, 213, 255, 0.22);
+  --glow-cyan: 0 0 18px rgba(0, 213, 255, 0.35);
+  --glow-purple: 0 0 18px rgba(160, 32, 240, 0.35);
 
   /* Legacy aliases */
   --color-background: var(--paper);
@@ -144,30 +158,32 @@
   --color-warn-dim: var(--warn-bg);
   --color-neutral: var(--neutral);
 
-  /* Chart Palette — muted institutional tones */
-  --chart-ink: #dbe3ee;
-  --chart-muted: #7f8c9c;
-  --chart-grid: rgba(148, 163, 184, 0.1);
-  --chart-axis: #33465c;
-  --chart-surface: #121922;
-  --chart-navy: #6d93c4;
-  --chart-navy-fill: rgba(109, 147, 196, 0.18);
-  --chart-navy-edge: rgba(109, 147, 196, 0.5);
-  --chart-navy-hatch: rgba(109, 147, 196, 0.12);
-  --chart-bull: #57a88d;
-  --chart-bull-soft: rgba(87, 168, 141, 0.42);
-  --chart-bear: #cc7575;
-  --chart-bear-soft: rgba(204, 117, 117, 0.42);
-  --chart-warn: #c9a15c;
-  --chart-slate: #7c8999;
-  --chart-teal: #5c9ba6;
-  --chart-forecast-zone: rgba(109, 147, 196, 0.07);
-  --chart-hover-line: #64748b;
-  --chart-bear-zone: rgba(204, 117, 117, 0.08);
-  --chart-warn-zone: rgba(201, 161, 92, 0.07);
-  --chart-bar-q: rgba(204, 117, 117, 0.62);
-  --chart-bar-other: rgba(109, 147, 196, 0.6);
-  --chart-dot-neutral: rgba(148, 163, 184, 0.5);
+  /* Chart Palette — dark trading chart */
+  --chart-ink: #f5f7fa;
+  --chart-muted: #a1a8b3;
+  --chart-grid: rgba(161, 168, 179, 0.1);
+  --chart-axis: #2a3648;
+  --chart-surface: #0a0d12;
+  --chart-navy: #00d5ff;
+  --chart-navy-fill: rgba(0, 213, 255, 0.14);
+  --chart-navy-edge: rgba(0, 213, 255, 0.55);
+  --chart-navy-hatch: rgba(40, 107, 255, 0.16);
+  --chart-bull: #16c784;
+  --chart-bull-soft: rgba(22, 199, 132, 0.42);
+  --chart-bear: #ea3943;
+  --chart-bear-soft: rgba(234, 57, 67, 0.42);
+  --chart-warn: #f0b90b;
+  --chart-slate: #a1a8b3;
+  --chart-teal: #00d5ff;
+  --chart-purple: #a020f0;
+  --chart-magenta: #e000ff;
+  --chart-forecast-zone: rgba(0, 213, 255, 0.06);
+  --chart-hover-line: #a1a8b3;
+  --chart-bear-zone: rgba(234, 57, 67, 0.08);
+  --chart-warn-zone: rgba(240, 185, 11, 0.07);
+  --chart-bar-q: rgba(234, 57, 67, 0.6);
+  --chart-bar-other: rgba(40, 107, 255, 0.62);
+  --chart-dot-neutral: rgba(161, 168, 179, 0.5);
 }
 
 /* ==========================================================================
@@ -176,78 +192,85 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --paper: #f1f5f9;
+  --paper: #f4f7fb;
   --sidebar-bg: #ffffff;
   --header-bg: #ffffff;
   --surface: #ffffff;
-  --surface-subtle: #f8fafc;
-  --surface-elevated: #eef2f7;
-  --surface-active: #e2e8f0;
-  --border: #dde5ef;
-  --border-strong: #c2cfe0;
+  --surface-subtle: #f1f5f9;
+  --surface-elevated: #e8eef6;
+  --surface-active: #dde7f3;
+  --border: #d5e0ee;
+  --border-strong: #b8c8dc;
   --backdrop: rgba(15, 23, 42, 0.42);
 
-  --ink: #0f172a;
-  --ink-secondary: #334155;
+  --ink: #0b1220;
+  --ink-secondary: #3a4759;
   --ink-muted: #64748b;
 
-  --navy: #345b8c;
-  --navy-hover: #2b4d77;
+  --navy: #1d55d6;
+  --navy-hover: #1746b3;
   --on-navy: #ffffff;
-  --navy-soft: rgba(52, 91, 140, 0.1);
-  --navy-glow: rgba(52, 91, 140, 0.12);
-  --accent: #345b8c;
-  --accent-soft: #e4ecf5;
+  --navy-soft: rgba(29, 85, 214, 0.1);
+  --navy-glow: rgba(0, 138, 168, 0.12);
+  --accent: #007c99;
+  --accent-soft: #dff5fb;
+  --cyan: #007c99;
+  --electric: #1d55d6;
+  --purple: #7a1bb5;
+  --magenta: #a800bf;
+  --purple-soft: rgba(122, 27, 181, 0.1);
+  --violet: #7a1bb5;
+  --violet-bg: #f3eafb;
+  --violet-border: #dcc4ef;
 
-  --bull: #2f7d66;
-  --bull-solid: #2f7d66;
-  --bull-bg: #e8f3ef;
-  --bull-border: #aad4c6;
+  --bull: #0b8a5f;
+  --bull-solid: #0b8a5f;
+  --bull-bg: #e4f5ee;
+  --bull-border: #a7d8c3;
 
-  --bear: #a14a4a;
-  --bear-solid: #a14a4a;
-  --bear-bg: #f8ebeb;
-  --bear-border: #e0b6b6;
+  --bear: #c92a35;
+  --bear-solid: #c92a35;
+  --bear-bg: #fbeaeb;
+  --bear-border: #ebb3b8;
 
-  --warn: #93651f;
-  --warn-bg: #faf3e4;
-  --warn-border: #e3d0a8;
-
-  --violet: #6b5a96;
-  --violet-bg: #f1eefa;
-  --violet-border: #d7d0e8;
+  --warn: #966400;
+  --warn-bg: #fbf2dd;
+  --warn-border: #e6d09c;
 
   --neutral: #64748b;
-  --ring: rgba(52, 91, 140, 0.35);
+  --ring: rgba(29, 85, 214, 0.35);
 
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12);
-  --shadow-blue: 0 4px 12px rgba(52, 91, 140, 0.18);
+  --shadow-blue: 0 4px 12px rgba(29, 85, 214, 0.18);
+  --glow-cyan: 0 0 12px rgba(0, 124, 153, 0.22);
 
   --color-on-accent: #ffffff;
 
-  --chart-ink: #0f172a;
+  --chart-ink: #0b1220;
   --chart-muted: #64748b;
   --chart-grid: rgba(100, 116, 139, 0.15);
   --chart-axis: #cbd5e1;
   --chart-surface: #ffffff;
-  --chart-navy: #345b8c;
-  --chart-navy-fill: rgba(52, 91, 140, 0.15);
-  --chart-navy-edge: rgba(52, 91, 140, 0.45);
-  --chart-navy-hatch: rgba(52, 91, 140, 0.1);
-  --chart-bull: #2f7d66;
-  --chart-bull-soft: rgba(47, 125, 102, 0.4);
-  --chart-bear: #a14a4a;
-  --chart-bear-soft: rgba(161, 74, 74, 0.4);
-  --chart-warn: #93651f;
+  --chart-navy: #007c99;
+  --chart-navy-fill: rgba(0, 124, 153, 0.14);
+  --chart-navy-edge: rgba(0, 124, 153, 0.45);
+  --chart-navy-hatch: rgba(29, 85, 214, 0.1);
+  --chart-bull: #0b8a5f;
+  --chart-bull-soft: rgba(11, 138, 95, 0.4);
+  --chart-bear: #c92a35;
+  --chart-bear-soft: rgba(201, 42, 53, 0.4);
+  --chart-warn: #966400;
   --chart-slate: #64748b;
-  --chart-teal: #4b7f8a;
-  --chart-forecast-zone: rgba(52, 91, 140, 0.06);
+  --chart-teal: #007c99;
+  --chart-purple: #7a1bb5;
+  --chart-magenta: #a800bf;
+  --chart-forecast-zone: rgba(0, 124, 153, 0.06);
   --chart-hover-line: #475569;
-  --chart-bear-zone: rgba(161, 74, 74, 0.06);
-  --chart-warn-zone: rgba(147, 101, 31, 0.06);
-  --chart-bar-q: rgba(161, 74, 74, 0.58);
-  --chart-bar-other: rgba(52, 91, 140, 0.62);
+  --chart-bear-zone: rgba(201, 42, 53, 0.06);
+  --chart-warn-zone: rgba(150, 100, 0, 0.06);
+  --chart-bar-q: rgba(201, 42, 53, 0.58);
+  --chart-bar-other: rgba(29, 85, 214, 0.6);
   --chart-dot-neutral: rgba(100, 116, 139, 0.5);
 }
 

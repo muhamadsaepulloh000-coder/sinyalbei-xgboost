@@ -4,6 +4,7 @@ import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Table } from "../components/Table";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { fmtNum, fmtSigned, fmtIdr, fmtPrice } from "../api";
 import { ErrorPanel, LoadingPanel } from "./shared";
 import { BANK_CATEGORY_ORDER, classifyBankCategory, type BankCategory } from "../bank-picker-options";
@@ -149,7 +150,8 @@ export const StockScreener: React.FC = () => {
           <Table
             columns={[
               { key: "ticker", label: "Emiten", width: "120px", render: (v, row) => (
-                <div className="flex items-center gap-2">
+                <div className="ticker-with-logo" style={{ gap: 6 }}>
+                  <CompanyLogo ticker={String(v)} name={row.company_name} size={22} />
                   <span className="mono font-semibold">{v}</span>
                   {row.is_bank === 1 && <Badge kind="neutral" label="Bank" className="text-[10px]" />}
                 </div>

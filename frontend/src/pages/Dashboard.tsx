@@ -4,6 +4,7 @@ import { PriceVolumeCpChart } from "../components/Charts";
 import { DataStatusBanner } from "../features/data-status/DataStatusBanner";
 import { DecisionIntelPanel } from "../features/decision-intel/DecisionIntelPanel";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { CompanyLogo } from "../components/CompanyLogo";
 import { useApp } from "../app-context";
 import { BANK_CATEGORY_NEON, groupBanksByCategory, resolveBankPickerOptions } from "../bank-picker-options";
 import type { DataManagementResponse, ShapItem, SignalItem } from "../types";
@@ -33,7 +34,6 @@ export const Dashboard: React.FC = () => {
   const [hollowMode, setHollowMode] = useState(false);
   const [bankUniverse, setBankUniverse] = useState<DataManagementResponse | null>(null);
   const [bankUniverseError, setBankUniverseError] = useState(false);
-  const [openBankCategory, setOpenBankCategory] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -140,72 +140,38 @@ export const Dashboard: React.FC = () => {
             <span className="badge">{banksWithData.length} punya OHLCV</span>
           </div>
           <div className="panel-body bank-catalog-body">
-            {bankGroups.map((group) => {
-              const activeCategory =
-                openBankCategory ??
-                bankGroups.find((candidate) => candidate.members.some((member) => member.ticker === selectedTicker))?.category ??
-                null;
-              const open = activeCategory === group.category;
-              const dataCount = group.members.filter((member) => member.has_ohlcv).length;
-              return (
-                <div
-                  className={`bank-group ${open ? "is-open" : ""}`}
-                  key={group.category}
-                  style={{ "--neon": BANK_CATEGORY_NEON[group.category] } as React.CSSProperties}
-                >
-                  <button
-                    type="button"
-                    className="bank-group-btn"
-                    aria-expanded={open}
-                    aria-controls={`bank-group-${group.category.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
-                    onClick={() => setOpenBankCategory(open ? "" : group.category)}
-                  >
-                    <span className="bank-group-btn-main">
-                      <span className="bank-group-btn-title">{group.category}</span>
-                      <span className="bank-group-btn-sub">{group.description}</span>
-                    </span>
-                    <span className="bank-group-btn-meta">
-                      <span className="bank-group-btn-count">{group.members.length} bank</span>
-                      <span className="bank-group-btn-count-sub">{dataCount} ber-OHLCV</span>
-                      <svg
-                        className="bank-group-btn-chevron"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <polyline points="6 9 12 15 18 9" />
-                      </svg>
-                    </span>
-                  </button>
-                  {open && (
-                    <div
-                      className="bank-group-members"
-                      id={`bank-group-${group.category.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
-                    >
-                      {group.members.map((item) => (
-                        <button
-                          key={item.ticker}
-                          type="button"
-                          className={`bank-chip ${selectedTicker === item.ticker ? "is-selected" : ""} ${item.has_ohlcv ? "" : "is-empty"}`}
-                          aria-pressed={selectedTicker === item.ticker}
-                          title={item.has_ohlcv ? item.company_name : `${item.company_name} — belum ada data OHLCV`}
-                          onClick={() => selectTicker(item.ticker)}
-                        >
-                          <span className="bank-chip-ticker mono">{item.ticker}</span>
-                          <span className="bank-chip-name">{item.company_name}</span>
-                          {item.is_lq45 ? <span className="bank-chip-tag">LQ45</span> : null}
-                          {!item.has_ohlcv ? <span className="bank-chip-tag bank-chip-tag-muted">tanpa OHLCV</span> : null}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+            {bankGroups.map((group) => (
+              <div
+                className="bank-group"
+                key={group.category}
+                style={{ "--neon": BANK_CATEGORY_NEON[group.category] } as React.CSSProperties}
+              >
+                <div className="bank-group-head">
+                  <span className="bank-group-dot" aria-hidden="true" />
+                  <strong>{group.category}</strong>
+                  <span className="muted">{group.description}</span>
+                  <span className="bank-group-count">{group.members.length} bank</span>
                 </div>
-              );
-            })}
+                <div className="bank-group-members">
+                  {group.members.map((item) => (
+                    <button
+                      key={item.ticker}
+                      type="button"
+                      className={`bank-chip ${selectedTicker === item.ticker ? "is-selected" : ""} ${item.has_ohlcv ? "" : "is-empty"}`}
+                      aria-pressed={selectedTicker === item.ticker}
+                      title={item.has_ohlcv ? item.company_name : `${item.company_name} — belum ada data OHLCV`}
+                      onClick={() => selectTicker(item.ticker)}
+                    >
+                      <CompanyLogo ticker={item.ticker} name={item.company_name} size={22} />
+                      <span className="bank-chip-ticker mono">{item.ticker}</span>
+                      <span className="bank-chip-name">{item.company_name}</span>
+                      {item.is_lq45 ? <span className="bank-chip-tag">LQ45</span> : null}
+                      {!item.has_ohlcv ? <span className="bank-chip-tag bank-chip-tag-muted">tanpa OHLCV</span> : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -230,7 +196,10 @@ export const Dashboard: React.FC = () => {
       {selectedTicker && detail && (
         <section className="dashboard-quote" aria-label={`Ringkasan harga ${selectedTicker}`}>
           <div className="dashboard-quote-identity">
-            <span className="dashboard-quote-ticker mono">{selectedTicker}</span>
+            <div className="ticker-with-logo">
+              <CompanyLogo ticker={selectedTicker} name={detail.issuer.company_name} size={36} loading="eager" />
+              <span className="dashboard-quote-ticker mono">{selectedTicker}</span>
+            </div>
             <h2>{detail.issuer.company_name}</h2>
             <div className="dashboard-quote-meta">
               <span>{detail.issuer.sector}</span>

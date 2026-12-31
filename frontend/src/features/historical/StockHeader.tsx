@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2, CircleHelp, RefreshCw } from "lucide-react";
 import { fmtCompact, fmtFullDate, fmtIdr, fmtPrice, fmtSigned } from "../../api";
+import { CompanyLogo } from "../../components/CompanyLogo";
 import type { HistoryQuote, StockHistoryResponse } from "../../types";
 
 function displayTicker(history: StockHistoryResponse): string {
@@ -78,9 +79,7 @@ export const StockHeader: React.FC<StockHeaderProps> = ({ history, refreshing = 
   return (
     <section className="ss-hero-card panel" aria-labelledby="sinyalbei-symbol">
       <div className="ss-hero-identity">
-        <div className="ss-company-mark" aria-hidden="true">
-          <span>{tickerBadgeLabel(history.ticker)}</span>
-        </div>
+        <CompanyLogo ticker={history.ticker} name={history.company_name} size={58} loading="eager" />
         <div className="ss-company-copy">
           <div className="ss-ticker-row">
             <h1 id="sinyalbei-symbol" className="ss-ticker">

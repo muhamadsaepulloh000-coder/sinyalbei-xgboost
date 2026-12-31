@@ -5,6 +5,7 @@ import { useApp } from "../../app-context";
 import type { MetaResponse } from "../../types";
 import type { ViewId } from "../../navigation";
 import { ThemeToggle } from "../ThemeToggle";
+import { CompanyLogo } from "../CompanyLogo";
 import { StockScopeMark } from "./Sidebar";
 
 export interface HeaderProps {
@@ -152,6 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
                   selectSymbol(item.ticker);
                 }}
               >
+                <CompanyLogo ticker={item.ticker} name={item.company} size={24} />
                 <span className="mono ss-search-ticker">{item.ticker}.JK</span>
                 <span className="ss-search-company">{item.company}</span>
               </button>

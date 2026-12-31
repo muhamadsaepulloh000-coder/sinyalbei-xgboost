@@ -18,12 +18,14 @@ import {
   LineSeries,
   LineStyle,
   createChart,
+  createSeriesMarkers,
   type MouseEventParams,
   type Time,
 } from "lightweight-charts";
 import { fmtIdr, fmtInt, fmtSigned } from "../../api";
 import { THEME_CHANGE_EVENT } from "../../theme";
 import type { HistoryRecord } from "../../types";
+import type { AnomalyMarker } from "./volume-anomaly";
 import type { RangePreset } from "./history-range";
 import { simpleMovingAverage } from "./moving-average";
 
@@ -50,15 +52,15 @@ interface ChartThemeColors {
 
 function readChartColors(): ChartThemeColors {
   const fallback: ChartThemeColors = {
-    paper: "#10192b",
-    ink: "#8496b0",
-    border: "#1e2d47",
-    bull: "#10b981",
-    bear: "#ef4444",
-    blue: "#3b82f6",
-    warn: "#f59e0b",
-    muted: "#94a3b8",
-    violet: "#a78bfa",
+    paper: "#0a0d12",
+    ink: "#a1a8b3",
+    border: "#1c2330",
+    bull: "#16c784",
+    bear: "#ea3943",
+    blue: "#00d5ff",
+    warn: "#f0b90b",
+    muted: "#a1a8b3",
+    violet: "#a020f0",
   };
   if (typeof document === "undefined") return fallback;
   const styles = getComputedStyle(document.documentElement);
@@ -113,6 +115,7 @@ interface HistoricalChartProps {
   onChartTypeChange: (type: ChartType) => void;
   onIndicatorsChange: (next: ChartIndicators) => void;
   onToggleFullscreen: () => void;
+  anomalyMarkers?: AnomalyMarker[];
 }
 
 export const HistoricalChart: React.FC<HistoricalChartProps> = ({
@@ -126,6 +129,7 @@ export const HistoricalChart: React.FC<HistoricalChartProps> = ({
   onChartTypeChange,
   onIndicatorsChange,
   onToggleFullscreen,
+  anomalyMarkers,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -244,6 +248,19 @@ export const HistoricalChart: React.FC<HistoricalChartProps> = ({
       );
     } else {
       main.setData(records.map((record) => ({ time: record.date as Time, value: record.close })));
+    }
+
+    if (anomalyMarkers && anomalyMarkers.length > 0) {
+      createSeriesMarkers(
+        main,
+        anomalyMarkers.map((marker) => ({
+          time: marker.date as Time,
+          position: marker.direction === "high" ? ("aboveBar" as const) : ("belowBar" as const),
+          color: marker.direction === "high" ? colors.warn : colors.muted,
+          shape: "circle" as const,
+          size: 1.2,
+        })),
+      );
     }
 
     if (indicators.volume) {
